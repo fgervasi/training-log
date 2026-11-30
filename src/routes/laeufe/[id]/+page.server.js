@@ -3,6 +3,8 @@ import { segmentTimesFor, createSegment } from '$lib/server/segments.js';
 import { lapsOf, zoneTime } from '$lib/server/laps.js';
 import { getDb } from '$lib/server/db.js';
 import { runPoints } from '$lib/server/queries.js';
+import { check4x4, hrMax, hrMaxAction, routeRefs } from '$lib/server/protocol.js';
+import { runFeedback } from '$lib/server/feedback.js';
 
 export function load({ params, url }) {
   const db = getDb();
@@ -17,11 +19,13 @@ export function load({ params, url }) {
   const segments = run.route_id ? segmentTimesFor(run.id, run.route_id) : [];
   const vsSegments = vs && run.route_id ? segmentTimesFor(vs.id, run.route_id) : [];
   const laps = lapsOf(run.id);
+  const refs = routeRefs(run.route_id), protocol = check4x4(run.id, laps, hrMax(), refs);
   return { run, points: runPoints(run.id), others, vs, vsPoints: vs ? runPoints(vs.id) : [], segments, vsSegments,
-    laps, vsLaps: vs ? lapsOf(vs.id) : [], zone: zoneTime(run.id, laps) };
+    laps, vsLaps: vs ? lapsOf(vs.id) : [], zone: zoneTime(run.id, laps), protocol, feedback: runFeedback(run, laps, protocol, refs), hrMax: hrMax() };
 }
 
 export const actions = {
+  hrmax: hrMaxAction,
   segment: async ({ request, params }) => {
     const f = await request.formData();
     const name = String(f.get('name') || '').trim();

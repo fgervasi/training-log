@@ -1,7 +1,10 @@
 <script>
   import Plot from '$lib/components/Plot.svelte';
   import { fmtDate, fmtTime, fmtDur, fmtKm, fmtPace, fmtNum, fmtDelta, paceMin } from '$lib/format.js';
-  let { data } = $props();
+  import HrMaxForm from '$lib/components/HrMaxForm.svelte';
+  import Info from '$lib/components/Info.svelte';
+  import { trend } from '$lib/trend.js';
+  let { data, form } = $props();
   const route = $derived(data.routes.find((r) => r.id === data.sel));
   const runs = $derived(data.runs.map((r) => ({
     ...r,
@@ -26,6 +29,40 @@
     });
   });
   const zs = $derived(data.zones.map((z) => ({ ...z, date: new Date(z.start_time), share: z.zone.share * 100 })));
+  // Vergleich mit dem norwegischen 4×4: Minuten im Zielbereich pro Einheit
+  const pv = $derived(data.protocol.map((p) => ({ ...p, date: new Date(p.start_time), min: p.check.zoneS / 60, flagged: p.check.flags.length > 0,
+    Bewertung: p.check.flags.length ? 'Messung unsicher' : p.check.verdict })));
+  const pvLast = $derived(pv.slice(-10));
+  const pvCount = (v) => pvLast.filter((p) => p.Bewertung === v).length;
+  // Aussage-Titel: letzte 6 Läufe gegen die 6 davor
+  const tTime = $derived(trend(runs.map((r) => r.duration_s)));
+  const tEff = $derived(trend(runs.map((r) => r.eff)));
+  const timeTitle = $derived(data.goalS && best ? (best.duration_s <= data.goalS ? `Ziel erreicht: Bestzeit ${fmtDur(best.duration_s)}` : `Noch ${fmtDur(best.duration_s - data.goalS)} bis unter ${fmtDur(data.goalS)} (Bestzeit ${fmtDur(best.duration_s)})`)
+    : !tTime ? 'Zeit auf dieser Strecke'
+    : Math.abs(tTime.delta) < 10 ? `Zeit auf dieser Strecke: gleich wie zuvor (zuletzt ${fmtDur(tTime.last)})`
+    : `Zeit auf dieser Strecke: ${fmtDur(Math.abs(tTime.delta))} ${tTime.delta < 0 ? 'schneller' : 'langsamer'} als zuvor`);
+  const effTitle = $derived(!tEff ? 'Ausdauer: Tempo pro Herzschlag'
+    : Math.abs(tEff.rel) < 0.02 ? 'Ausdauer: unverändert'
+    : `Ausdauer: ${tEff.rel > 0 ? 'besser' : 'schwächer'} (${tEff.rel > 0 ? '+' : '−'}${Math.round(Math.abs(tEff.rel) * 100)} % Tempo pro Herzschlag)`);
+
+  // Intervalle: ein Wert pro Lauf (Ø aller Belastungsintervalle) statt einer Linie je Intervall
+  const zoneLo = $derived(data.hrMax ? Math.round(data.hrMax.value * 0.85) : null);
+  const zoneHi = $derived(data.hrMax ? Math.round(data.hrMax.value * 0.95) : null);
+  const ivRuns = $derived.by(() => {
+    const m = new Map();
+    for (const r of iv) { if (!m.has(r.id)) m.set(r.id, { id: r.id, date: r.date, start_time: r.start_time, hr: [], sp: [] }); const x = m.get(r.id); if (r.avg_hr) x.hr.push(r.avg_hr); if (r.avg_speed) x.sp.push(r.avg_speed); }
+    const avg = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+    return [...m.values()].map((x) => ({ ...x, avg_hr: avg(x.hr), avg_speed: avg(x.sp), pace: paceMin(avg(x.sp)) }));
+  });
+  // Läufe mit unsicherer Pulsmessung (siehe 4×4-Vergleich) nicht in den Titelwert einrechnen
+  const flaggedIds = $derived(new Set(data.protocol.filter((p) => p.check.flags.length).map((p) => p.id)));
+  const tIvHr = $derived(trend(ivRuns.filter((r) => !flaggedIds.has(r.id)).map((r) => r.avg_hr)));
+  const tIvSp = $derived(trend(ivRuns.map((r) => r.avg_speed)));
+  const ivTitle = $derived(!tIvHr ? 'Intervalle'
+    : zoneLo && tIvHr.last < zoneLo ? `Belastungspuls Ø ${Math.round(tIvHr.last)} bpm: ${Math.round(zoneLo - tIvHr.last)} bpm unter dem Ziel`
+    : zoneHi && tIvHr.last > zoneHi ? `Belastungspuls Ø ${Math.round(tIvHr.last)} bpm: über dem Ziel`
+    : `Belastungspuls Ø ${Math.round(tIvHr.last)} bpm: im Ziel`);
+  const zLast = $derived(zs.length ? zs.slice(-5).reduce((a, z) => a + z.share, 0) / Math.min(5, zs.length) : null);
   const fmtMin = (m) => (m >= 60 ? fmtDur(m * 60) : `${Math.floor(m)}:${String(Math.round((m % 1) * 60)).padStart(2, '0')}`);
 </script>
 
@@ -59,28 +96,29 @@
 
     <section class="grid2">
       <div class="panel">
-        <h2>Zeit und Puls im Verlauf</h2>
-        <p class="muted small">Gesamtzeit pro Lauf. Die dicke Linie ist der Schnitt über 7 Läufe. Pace und Puls im Tooltip.</p>
+        <h2>{timeTitle} <Info><p>Gesamtzeit pro Lauf auf dieser Strecke. Punkte: einzelne Läufe, dicke Linie: Schnitt über 7 Läufe, gestrichelt: Bestzeit.</p><p>«Zuvor» heisst: Median der letzten 6 Läufe gegen die 6 davor. Bei Intervallläufen hängt die Zeit stark davon ab, wie hart du die Belastung läufst.</p></Info></h2>
+        <p class="muted small">↓ tiefer ist besser · Pace und Puls im Tooltip</p>
         <Plot height={240} make={(width, P) => ({
-          marginLeft: 48,
+          marginLeft: 58,
           x: { type: 'utc', label: null },
           y: { label: 'Minuten', grid: true, tickFormat: fmtMin },
           marks: [
-            P.lineY(runs, { x: 'date', y: 'min', stroke: 'var(--accent)', curve: 'monotone-x' }),
-            P.dot(runs, { x: 'date', y: 'min', fill: 'var(--accent)', r: 3 }),
+            ...(data.goalS ? [P.ruleY([data.goalS / 60], { stroke: 'var(--accent-2)', strokeWidth: 1.5 }), P.text([{ y: data.goalS / 60 }], { y: 'y', frameAnchor: 'right', text: () => `Ziel ${fmtDur(data.goalS)}`, dy: -8, fill: 'var(--accent-2)', fontSize: 11 })] : []),
+            ...(best ? [P.ruleY([best.min], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.text([best], { x: 'date', y: 'min', text: () => 'Bestzeit', dy: -8, fill: 'var(--good)', fontSize: 11 })] : []),
+            P.dot(runs, { x: 'date', y: 'min', fill: 'var(--accent)', fillOpacity: 0.5, r: 2.5 }),
             P.lineY(runs, P.windowY({ k: 7 }, { x: 'date', y: 'min', stroke: 'var(--fg)', strokeOpacity: 0.35, strokeWidth: 3 })),
             P.tip(runs, P.pointerX({ x: 'date', y: 'min', title: (d) => `${fmtDate(d.start_time)}\nZeit ${fmtDur(d.duration_s)} · Pace ${fmtPace(d.avg_speed)}\nØ Puls ${fmtNum(d.avg_hr)} · max ${fmtNum(d.max_hr)}` }))
           ]
         })} />
       </div>
       <div class="panel">
-        <h2>Fitness: Meter pro Herzschlag</h2>
-        <p class="muted small">Tempo geteilt durch Puls. Steigt die Kurve, läufst du bei gleichem Puls schneller.</p>
+        <h2>{effTitle} <Info><p><b>Tempo pro Herzschlag</b>: wie viele Meter du pro Herzschlag läufst (Tempo geteilt durch Ø-Puls).</p><p>Steigt der Wert, läufst du bei gleichem Puls schneller, oder gleich schnell mit tieferem Puls. Das ist das klarste Zeichen, dass die Ausdauer besser wird. Schwankungen von Lauf zu Lauf sind normal (Wetter, Schlaf, Müdigkeit), wichtig ist die Linie. Ab etwa +2 % ist es ein echter Fortschritt.</p></Info></h2>
+        <p class="muted small">↑ höher ist besser · Linie: Schnitt über 7 Läufe</p>
         <Plot height={240} make={(width, P) => ({
           x: { type: 'utc', label: null },
-          y: { label: 'm / Schlag', grid: true, zero: false },
+          y: { label: 'Meter pro Herzschlag', grid: true, zero: false },
           marks: [
-            P.dot(runs.filter((d) => d.eff), { x: 'date', y: 'eff', fill: 'var(--accent-2)', r: 3 }),
+            P.dot(runs.filter((d) => d.eff), { x: 'date', y: 'eff', fill: 'var(--accent-2)', fillOpacity: 0.5, r: 2.5 }),
             P.lineY(runs.filter((d) => d.eff), P.windowY({ k: 7 }, { x: 'date', y: 'eff', stroke: 'var(--accent-2)', strokeWidth: 2.5 })),
             P.tip(runs.filter((d) => d.eff), P.pointerX({ x: 'date', y: 'eff', title: (d) => `${fmtDate(d.start_time)}\n${d.eff.toFixed(2)} m pro Schlag\nPace ${fmtPace(d.avg_speed)} bei Ø ${fmtNum(d.avg_hr)} bpm` }))
           ]
@@ -90,40 +128,60 @@
 
     {#if iv.length}
       <section class="panel">
-        <h2>Intervalle</h2>
-        <p class="muted small">Belastungsintervalle aus dem Garmin-Workout. Die Intervalle liegen bei jedem Lauf an derselben Stelle der Strecke und sind deshalb direkt vergleichbar. Fortschritt heisst: gleiches Tempo bei tieferem Puls oder schneller bei gleichem Puls. Linien: Schnitt über 5 Läufe.</p>
+        <h2>{ivTitle} <Info><p>Ein Punkt pro Lauf: Ø-Puls über alle Belastungsintervalle. Grünes Band: Zielbereich des 4×4 (85–95 % HFmax{zoneLo ? `, ${zoneLo}–${zoneHi} bpm` : ''}).</p><p>Beim 4×4 soll der Puls in der Belastung im Band liegen. Darunter ist es eher ein Dauerlauf. Der Wert im Titel ist der Median der letzten 6 Läufe, ohne Läufe mit unsicherer Pulsmessung.</p><p>Rechts das Tempo in den Belastungen. Wird es bei gleichem Puls schneller, ist das Fortschritt.</p></Info></h2>
+        <p class="muted small">Im grünen Band = richtig dosiert · Linie: Schnitt über 5 Läufe{tIvSp ? ` · Tempo in der Belastung zuletzt ${fmtPace(tIvSp.last)}/km` : ''}</p>
         <div class="grid2">
           <Plot height={240} make={(w, P) => ({
-            marginLeft: 44, x: { type: 'utc', label: null }, y: { label: 'Ø Puls im Intervall', grid: true, zero: false },
-            color: { legend: true, scheme: 'tableau10' },
-            marks: [P.dot(iv, { x: 'date', y: 'avg_hr', fill: 'Intervall', r: 1.8, fillOpacity: 0.5 }), P.lineY(iv, P.windowY({ k: 5 }, { x: 'date', y: 'avg_hr', stroke: 'Intervall', z: 'Intervall', strokeWidth: 2 })),
-              P.tip(iv, P.pointer({ x: 'date', y: 'avg_hr', title: (d) => `${fmtDate(d.start_time)} · Intervall ${d.n}\nØ ${fmtNum(d.avg_hr)} / max ${fmtNum(d.max_hr)} bpm · Pace ${fmtPace(d.avg_speed)}` }))]
+            marginLeft: 44, x: { type: 'utc', label: null }, y: { label: 'Ø Puls Belastung (bpm)', grid: true, zero: false, domain: zoneHi ? [Math.min(110, ...ivRuns.map((d) => d.avg_hr ?? 200)) - 5, zoneHi + 5] : undefined },
+            marks: [
+              ...(zoneLo ? [P.rectY([{ y1: zoneLo, y2: zoneHi }], { y1: 'y1', y2: 'y2', fill: 'var(--good)', fillOpacity: 0.15 }), P.text([{ y: zoneHi }], { y: 'y', frameAnchor: 'left', text: () => 'Ziel 4×4', dx: 4, dy: 8, fill: 'var(--good)', fontSize: 11 })] : []),
+              P.dot(ivRuns, { x: 'date', y: 'avg_hr', fill: 'var(--accent)', fillOpacity: 0.5, r: 2.5 }),
+              P.lineY(ivRuns, P.windowY({ k: 5 }, { x: 'date', y: 'avg_hr', stroke: 'var(--accent)', strokeWidth: 2.5 })),
+              P.tip(ivRuns, P.pointerX({ x: 'date', y: 'avg_hr', title: (d) => `${fmtDate(d.start_time)}\nØ Belastung ${fmtNum(d.avg_hr)} bpm · ${fmtPace(d.avg_speed)}/km` }))]
           })} />
           <Plot height={240} make={(w, P) => ({
-            marginLeft: 44, x: { type: 'utc', label: null }, y: { label: 'Pace (min/km)', grid: true, reverse: true, tickFormat: fmtMin, zero: false },
-            color: { legend: true, scheme: 'tableau10' },
-            marks: [P.dot(iv.filter((d) => d.pace && d.pace < 15), { x: 'date', y: 'pace', fill: 'Intervall', r: 1.8, fillOpacity: 0.5 }), P.lineY(iv.filter((d) => d.pace && d.pace < 15), P.windowY({ k: 5 }, { x: 'date', y: 'pace', stroke: 'Intervall', z: 'Intervall', strokeWidth: 2 }))]
+            marginLeft: 44, x: { type: 'utc', label: null }, y: { label: '↑ schneller · Pace Belastung', grid: true, reverse: true, tickFormat: fmtMin, zero: false },
+            marks: [P.dot(ivRuns.filter((d) => d.pace && d.pace < 12), { x: 'date', y: 'pace', fill: 'var(--accent-2)', fillOpacity: 0.5, r: 2.5 }),
+              P.lineY(ivRuns.filter((d) => d.pace && d.pace < 12), P.windowY({ k: 5 }, { x: 'date', y: 'pace', stroke: 'var(--accent-2)', strokeWidth: 2.5 }))]
           })} />
         </div>
-        <div class="tablewrap"><table>
-          <thead><tr><th>Intervall</th><th class="num">Pace erste 6 Läufe</th><th class="num">letzte 6 Läufe</th><th class="num">Ø Puls erste 6</th><th class="num">letzte 6</th><th class="num">Differenz Puls</th></tr></thead>
-          <tbody>
-            {#each ivTable as t}
-              <tr><td>Intervall {t.n}</td><td class="num">{fmtPace(t.sp0)}</td><td class="num">{fmtPace(t.sp1)}</td><td class="num">{fmtNum(t.hr0)}</td><td class="num">{fmtNum(t.hr1)}</td>
-                <td class="num {t.hr1 < t.hr0 ? 'delta-good' : t.hr1 > t.hr0 ? 'delta-bad' : ''}">{t.hr0 != null ? fmtDelta(t.hr1 - t.hr0, 0, ' bpm') : ''}</td></tr>
-            {/each}
-          </tbody>
-        </table></div>
+        <details class="small">
+          <summary>Je Intervall: erste 6 gegen letzte 6 Läufe</summary>
+          <div class="tablewrap"><table>
+            <thead><tr><th>Intervall</th><th class="num">Pace erste 6 Läufe</th><th class="num">letzte 6 Läufe</th><th class="num">Ø Puls erste 6</th><th class="num">letzte 6</th><th class="num">Differenz Puls</th></tr></thead>
+            <tbody>
+              {#each ivTable as t}
+                <tr><td>Intervall {t.n}</td><td class="num">{fmtPace(t.sp0)}</td><td class="num">{fmtPace(t.sp1)}</td><td class="num">{fmtNum(t.hr0)}</td><td class="num">{fmtNum(t.hr1)}</td>
+                  <td class="num {t.hr1 < t.hr0 ? 'delta-good' : t.hr1 > t.hr0 ? 'delta-bad' : ''}">{t.hr0 != null ? fmtDelta(t.hr1 - t.hr0, 0, ' bpm') : ''}</td></tr>
+              {/each}
+            </tbody>
+          </table></div>
+        </details>
+      </section>
+    {/if}
+
+    {#if pv.length}
+      <section class="panel">
+        <h2>Vergleich mit dem norwegischen 4×4 <Info><p>Das norwegische 4×4: 4 × 4 Minuten Belastung bei 85–95 % der maximalen Herzfrequenz (HFmax), dazwischen 3 Minuten locker.</p><p>Der Puls braucht 1–2 Minuten zum Ansteigen. Zählt man die letzten 2–3 Minuten jedes Intervalls zusammen, ergibt das mindestens 8 Minuten im Zielbereich. Das ist der Sollwert pro Einheit.</p><p>Orange Balken: Der Puls passte nicht zum Tempo, die Messung ist wohl falsch. Solche Einheiten zählen nicht.</p></Info></h2>
+        <p class="muted small">Minuten pro Einheit mit Puls über 85 % HFmax ({pv.at(-1).check.lo} bpm). Soll: mindestens 8 min (grüne Linie), also etwa die letzten 2–3 min jedes der vier Intervalle. Orange: Puls passt nicht zum Tempo, wahrscheinlich ein Messfehler.</p>
+        <p class="small">Letzte {pvLast.length} Einheiten: <b class="delta-good">{pvCount('erreicht')}× erreicht</b> · <b>{pvCount('teilweise')}× teilweise</b> · <b class="delta-bad">{pvCount('zu locker')}× zu locker</b>{pvCount('Messung unsicher') ? ` · ${pvCount('Messung unsicher')}× Messung unsicher` : ''} · Ø Puls Belastung {fmtNum(pvLast.reduce((s, p) => s + (p.check.workHr ?? 0), 0) / pvLast.length)} bpm ({Math.round(pvLast.reduce((s, p) => s + (p.check.workPct ?? 0), 0) / pvLast.length * 100)} % HFmax)</p>
+        <Plot height={200} make={(w, P) => ({
+          marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: 'Min. über 85 %', grid: true },
+          color: { domain: ['erreicht', 'teilweise', 'zu locker', 'Messung unsicher'], range: ['var(--good)', 'var(--muted)', 'var(--bad)', 'var(--accent-2)'], legend: true },
+          marks: [P.ruleY([8], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(pv, { x: 'date', y: 'min', fill: 'Bewertung', interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
+            P.tip(pv, P.pointerX({ x: 'date', y: 'min', title: (d) => `${fmtDate(d.start_time)}\n${fmtDur(d.check.zoneS)} über 85 % · ${d.check.verdict}\nØ Belastung ${fmtNum(d.check.workHr)} / Erholung ${fmtNum(d.check.recHr)} bpm${d.flagged ? '\nPulsmessung prüfen' : ''}` }))]
+        })} />
+        <HrMaxForm hrMax={data.hrMax?.value} own={data.hrMax?.own} {form} />
       </section>
     {/if}
 
     {#if zs.length}
       <section class="panel">
-        <h2>Zeit im Zielpuls-Bereich</h2>
-        <p class="muted small">Anteil der Belastungszeit innerhalb der Pulsvorgabe des Garmin-Workouts (zuletzt {data.zones.at(-1).zone.low}–{data.zones.at(-1).zone.high} bpm).</p>
+        <h2>Zuletzt {Math.round(zLast)} % der Zeit im Zielpuls {zLast >= 70 ? '– gut dosiert' : '– Ziel mindestens 70 %'} <Info><p>Anteil der Zeit innerhalb der Pulsvorgabe aus dem Garmin-Workout (zuletzt {data.zones.at(-1).zone.low}–{data.zones.at(-1).zone.high} bpm). Der Wert im Titel ist der Schnitt der letzten 5 Läufe.</p><p>Bei lockeren, langen Läufen gilt: lieber im Bereich bleiben als schneller laufen. Ab 70 % ist der Lauf gut dosiert.</p></Info></h2>
+        <p class="muted small">↑ höher ist besser · gestrichelt: 70 %</p>
         <Plot height={200} make={(w, P) => ({
           marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: '% im Bereich', grid: true, domain: [0, 100] },
-          marks: [P.rectY(zs, { x: 'date', y: 'share', fill: 'var(--good)', interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
+          marks: [P.ruleY([70], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(zs, { x: 'date', y: 'share', fill: (d) => (d.share >= 70 ? 'var(--good)' : 'var(--muted)'), interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
             P.tip(zs, P.pointerX({ x: 'date', y: 'share', title: (d) => `${fmtDate(d.start_time)}\n${Math.round(d.share)} % im Bereich ${d.zone.low}–${d.zone.high}\n${fmtDur(d.zone.below)} darunter · ${fmtDur(d.zone.above)} darüber` }))]
         })} />
       </section>
@@ -159,8 +217,8 @@
     </section>
 
     <section class="panel">
-      <h2>Pace und Puls</h2>
-      <p class="muted small">Jeder Punkt ein Lauf, je dunkler, desto neuer. Oben links = schnell bei niedrigem Puls.</p>
+      <h2>Pace und Puls: Wandern die neuen Punkte nach oben links? <Info><p>Jeder Punkt ist ein Lauf. Je dunkler, desto neuer.</p><p>Oben links heisst: schnell bei tiefem Puls. Liegen die dunklen (neuen) Punkte weiter oben links als die hellen (alten), bist du fitter geworden. Eine Punktwolke nach rechts zeigt Läufe, die du härter gelaufen bist.</p></Info></h2>
+      <p class="muted small">Oben links = fitter · dunkel = neu</p>
       <Plot height={280} make={(width, P) => ({
         marginLeft: 48,
         x: { label: 'Ø Puls (bpm)', grid: true },

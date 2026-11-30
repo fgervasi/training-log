@@ -1,5 +1,6 @@
 <script>
   import ActivityIcon from '$lib/components/ActivityIcon.svelte';
+  import Verdict from '$lib/components/Verdict.svelte';
   import { fmtDate, fmtTime, fmtDur, fmtKm, fmtNum } from '$lib/format.js';
   import { onMount } from 'svelte';
   import { invalidateAll } from '$app/navigation';
@@ -51,6 +52,49 @@
   {#if !data.total}
     <div class="empty">Noch keine Aktivitäten. Klicke auf „Neue Aktivitäten holen“ oder importiere deinen Garmin-Export mit <code>pnpm run import -- &lt;Pfad&gt;</code>.</div>
   {:else}
+    {#if data.review}
+      {@const r = data.review}
+      <section class="panel review">
+        <div class="row">
+          <h2>Rückblick letzte Woche <span class="muted small">{r.range}</span></h2>
+          <span class="small muted">{r.summary}</span>
+        </div>
+        <div class="rv-list">
+          {#each r.sessions as s}
+            <a class="rv {s.status}" href={s.type === 'run' ? `/laeufe/${s.id}` : `/tabata/${s.id}`} title={s.headline}>
+              <span class="lt" aria-hidden="true"></span>
+              <span><b>{new Date(s.local_date + 'T12:00:00Z').toLocaleDateString('de-CH', { weekday: 'short', timeZone: 'UTC' })}</b> {s.label}</span>
+              <span class="muted">{s.title}</span>
+            </a>
+          {/each}
+        </div>
+        <p class="small">
+          {#each r.lastCount as c, i}{i ? ' · ' : ''}<span class={c.n >= c.target ? 'delta-good' : 'delta-bad'}>{c.label} {c.n}/{c.target}</span>{/each}
+          <span class="muted">{' '}· diese Woche bisher: {r.nowCount.map((c) => `${c.label} ${c.n}/${c.target}`).join(', ')}</span>
+        </p>
+        <p class="focus"><b>Fokus diese Woche:</b> {r.focus}</p>
+      </section>
+    {/if}
+
+    {#if data.course.length}
+      <section>
+        <h2>Bin ich auf Kurs?</h2>
+        <p class="muted small">Grün heisst: Das Training wirkt wie geplant. Gelb und Rot zeigen, wo es hakt. Ein Klick führt zu den Details.</p>
+        <div class="course">
+          {#each data.course as c (c.key)}<Verdict v={c} compact href={c.href === '/' ? null : c.href} />{/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if data.goals.length}
+      <section>
+        <h2>Deine Ziele</h2>
+        <div class="course">
+          {#each data.goals as g (g.key)}<Verdict v={g} compact href={g.href} />{/each}
+        </div>
+      </section>
+    {/if}
+
     <section class="kpis">
       <div class="kpi"><b>{fmtNum(k.cur.km, 1)} km</b><span>Laufen diese Woche · Ø {fmtNum(k.avg4.km, 1)} km in den 4 Wochen davor</span></div>
       <div class="kpi"><b>{k.cur.runs}</b><span>Läufe diese Woche · Ø {fmtNum(k.avg4.runs, 1)}</span></div>
@@ -103,6 +147,14 @@
 </main>
 
 <style>
+  .review { display: grid; gap: 8px; }
+  .rv-list { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rv { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); text-decoration: none; font-size: 13px; --c: var(--muted); }
+  .rv:hover { text-decoration: none; background: var(--soft); }
+  .rv .lt { width: 10px; height: 10px; border-radius: 50%; background: var(--c); grid-row: span 2; }
+  .rv.good { --c: var(--good); } .rv.mid { --c: #c9a227; } .rv.bad { --c: var(--bad); } .rv.unsure { --c: var(--accent-2); } .rv.info { --c: var(--accent); }
+  .focus { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--soft); font-size: 14px; }
+  .course { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 8px; }
   .month { font-size: 20px; text-transform: capitalize; }
   .cal { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .head, .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 96px; gap: 1px; }

@@ -2,6 +2,8 @@
   import Plot from '$lib/components/Plot.svelte';
   import { goto } from '$app/navigation';
   import { fmtDate, fmtDur, fmtNum } from '$lib/format.js';
+  import Info from '$lib/components/Info.svelte';
+  import { trend } from '$lib/trend.js';
   let { data } = $props();
   const L = (e) => data.labels[e]?.label ?? e;
 
@@ -21,6 +23,11 @@
   const dots = $derived(data.sets.filter((s) => s.reps_ok != null).map((s) => ({ ...s, date: new Date(s.start_time) })));
   const badDots = $derived(data.sets.filter((s) => s.bad).map((s) => ({ ...s, date: new Date(s.start_time) })));
   const exInfo = $derived(data.exercises.find((e) => e.exercise === data.ex));
+  const unreliable = $derived(data.sets.some((s) => s.unreliable));
+  const tReps = $derived(trend(perSession.map((x) => x.avg), 5));
+  const exTitle = $derived(!tReps || unreliable ? `${L(data.ex)}: Wiederholungen pro Intervall`
+    : Math.abs(tReps.rel) < 0.05 ? `${L(data.ex)}: gleich wie zuvor (Ø ${fmtNum(tReps.last, 1)} Wdh.)`
+    : `${L(data.ex)}: ${tReps.rel > 0 ? 'mehr' : 'weniger'} Wiederholungen (Ø ${fmtNum(tReps.prev, 1)} → ${fmtNum(tReps.last, 1)})`);
 </script>
 
 <main class="page">
@@ -31,24 +38,24 @@
   {:else}
     <section class="panel">
       <div class="row">
-        <h2>Fortschritt pro Übung</h2>
+        <h2>{exTitle} <Info><p>Wiederholungen pro 20-Sekunden-Intervall für die gewählte Übung. Kleine Punkte: jede Runde, Linie: Schnitt pro Einheit.</p><p>Der Titel vergleicht den Median der letzten 5 Einheiten mit den 5 davor. Ab ±5 % gilt es als Veränderung.</p><p>Steigt die Linie, wirst du stärker oder schneller. Bleibt sie über viele Einheiten flach, ist es Zeit für eine schwerere Variante.</p></Info></h2>
         <select id="exercise" value={data.ex} onchange={(e) => goto(`?ex=${encodeURIComponent(e.currentTarget.value)}`, { noScroll: true })}>
           {#each data.exercises as e}<option value={e.exercise}>{L(e.exercise)} · {e.sessions}×</option>{/each}
         </select>
       </div>
-      <p class="muted small">Wiederholungen pro 20-Sekunden-Intervall. Kleine Punkte: jede Runde, Linie: Schnitt pro Einheit.
-        {#if exInfo && exInfo.counted === 0}<span class="chip warn">Für diese Übung hat die Uhr keine Wiederholungen gezählt</span>{/if}</p>
+      <p class="muted small">↑ höher ist besser · Linie: Schnitt pro Einheit
+        {#if exInfo && exInfo.counted === 0}<span class="chip warn">Für diese Übung hat die Uhr keine Wiederholungen gezählt</span>{:else if unreliable}<span class="chip warn">Die Uhr zählt diese Übung unzuverlässig. Sie fliesst nicht in Vergleiche und Ampeln ein.</span>{/if}</p>
       <Plot height={260} make={(w, P) => ({
         x: { type: 'utc', label: null },
         y: { label: 'Wdh. / Intervall', grid: true, zero: true },
         marks: [
           P.dot(dots, { x: 'date', y: 'reps', r: 2, fill: 'var(--muted)', fillOpacity: 0.35 }),
-          P.dot(badDots, { x: 'date', y: 'reps', r: 3, stroke: 'var(--bad)', fill: 'none', tip: true, title: (d) => `${fmtDate(d.start_time)}: ${d.reps} Wdh.\nvermutlich Zählfehler, nicht im Schnitt` }),
+          P.dot(badDots, { x: 'date', y: 'reps', r: 3, stroke: 'var(--bad)', fill: 'none', tip: true, title: (d) => `${fmtDate(d.start_time)}: ${d.reps} Wdh.\nvermutlich Zählfehler: ${d.badWhy}` }),
           P.lineY(perSession, { x: 'date', y: 'avg', stroke: 'var(--accent-2)', strokeWidth: 2.5, marker: 'circle' }),
           P.tip(perSession, P.pointerX({ x: 'date', y: 'avg', title: (d) => `${fmtDate(d.start_time)}\nØ ${d.avg.toFixed(1)} Wdh. (${d.reps.join(' · ')})\nerste → letzte Runde: ${d.first} → ${d.last}` }))
         ]
       })} />
-      <p class="muted small">Die Uhr zählt nicht jede Übung zuverlässig. Rot umrandet: vermutliche Zählfehler (mehr als doppelt so viele Wiederholungen wie üblich). Sie fliessen nicht in die Schnitte ein.</p>
+      <p class="muted small">Die Uhr zählt nicht jede Übung zuverlässig. Rot umrandet: vermutliche Zählfehler. Das sind mehr als 2 Wiederholungen pro Sekunde, mehr als doppelt so viele wie üblich oder weniger als 40 % davon. Sie fliessen nicht in die Schnitte ein.</p>
     </section>
 
     <section class="panel">

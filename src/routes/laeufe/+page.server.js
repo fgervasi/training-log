@@ -3,6 +3,9 @@ import { getDb } from '$lib/server/db.js';
 import { segmentResults, deleteSegment } from '$lib/server/segments.js';
 import { intervalHistory, zoneHistory } from '$lib/server/laps.js';
 import { autoNameRoutes } from '$lib/server/route-names.js';
+import { protocolHistory, hrMax, hrMaxAction } from '$lib/server/protocol.js';
+import { longRouteId } from '$lib/server/feedback.js';
+import { GOALS } from '$lib/server/targets.js';
 
 export function load({ url }) {
   const db = getDb();
@@ -12,10 +15,11 @@ export function load({ url }) {
   const sel = Number(url.searchParams.get('route')) || routes[0]?.id;
   const runs = db.prepare(`SELECT id, start_time, local_date, duration_s, distance_m, avg_hr, max_hr, ascent_m, avg_speed
     FROM activity WHERE type = 'run' AND route_id = ? ORDER BY start_time`).all(sel);
-  return { routes, sel, runs, segments: sel ? segmentResults(sel) : [], intervals: sel ? intervalHistory(sel) : [], zones: sel ? zoneHistory(sel) : [] };
+  return { routes, sel, runs, segments: sel ? segmentResults(sel) : [], intervals: sel ? intervalHistory(sel) : [], zones: sel ? zoneHistory(sel) : [], protocol: sel ? protocolHistory(sel) : [], hrMax: hrMax(), goalS: sel && sel === longRouteId() ? GOALS.longRoute.targetS : null };
 }
 
 export const actions = {
+  hrmax: hrMaxAction,
   rename: async ({ request }) => {
     const f = await request.formData();
     const id = Number(f.get('id')), name = String(f.get('name') || '').trim();

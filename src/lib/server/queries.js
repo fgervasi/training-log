@@ -34,23 +34,42 @@ export function runPoints(id) {
 }
 
 /**
- * Zählfehler erkennen: Wiederholungen weit über dem Üblichen für diese Übung
- * (mehr als das Doppelte des Medians und mindestens 8 darüber) gelten als unplausibel.
+ * Zählfehler erkennen, pro Übung:
+ * - mehr als 2 Wiederholungen pro Sekunde (über 40 in 20 s) sind körperlich nicht möglich
+ * - weit über dem Üblichen: mehr als das Doppelte des Medians und mindestens 8 darüber
+ * - weit darunter: weniger als 40 % des Medians (die Uhr hat meist nur einen Teil erfasst)
+ * Der Median wird nur aus plausiblen Werten gebildet, damit viele falsche Werte ihn nicht verschieben.
+ * Eine Übung gilt als «unzuverlässig gezählt», wenn mehr als ein Drittel der Werte Zählfehler sind
+ * oder die übrigen Werte stark streuen. Sie fliesst dann nicht in Vergleiche und Trends ein.
  */
+export const MAX_REPS_PER_S = 2;
 export function repLimits() {
-  const rows = getDb().prepare('SELECT exercise, reps FROM strength_set WHERE round > 0 AND reps IS NOT NULL ORDER BY exercise, reps').all();
+  const rows = getDb().prepare('SELECT exercise, reps, duration_s FROM strength_set WHERE round > 0 AND reps IS NOT NULL ORDER BY exercise, reps').all();
   const by = {};
-  for (const r of rows) (by[r.exercise] ??= []).push(r.reps);
+  for (const r of rows) (by[r.exercise] ??= []).push(r);
   return Object.fromEntries(Object.entries(by).map(([e, v]) => {
-    const med = v[Math.floor(v.length / 2)];
-    return [e, Math.max(med * 2, med + 8)];
+    const cap = (r) => r.reps > MAX_REPS_PER_S * Math.max(20, r.duration_s || 20);
+    const ok = v.filter((r) => !cap(r)).map((r) => r.reps);
+    const med = ok.length ? ok[Math.floor(ok.length / 2)] : null;
+    const hi = med != null ? Math.max(med * 2, med + 8) : 0, lo = med != null && med >= 6 ? med * 0.4 : 0;
+    const good = ok.filter((x) => x <= hi && x >= lo);
+    const bad = v.length - good.length;
+    const m = good.length ? good.reduce((a, b) => a + b, 0) / good.length : 0;
+    const cv = good.length > 2 && m ? Math.sqrt(good.reduce((a, b) => a + (b - m) ** 2, 0) / good.length) / m : 0;
+    return [e, { hi, lo, med, unreliable: v.length >= 6 && (bad / v.length > 1 / 3 || cv > 0.5) }];
   }));
 }
 
-/** Ergänzt `bad` (vermutlich Zählfehler) und `reps_ok` (Wiederholungen ohne Zählfehler) */
+/** Ergänzt `bad` (vermutlich Zählfehler), `badWhy`, `reps_ok` (Wiederholungen ohne Zählfehler) und `unreliable` (Übung zählt die Uhr schlecht) */
 export function markReps(sets, limits = repLimits()) {
   return sets.map((s) => {
-    const bad = s.reps != null && limits[s.exercise] != null && s.reps > limits[s.exercise];
-    return { ...s, bad, reps_ok: bad ? null : s.reps };
+    const l = limits[s.exercise];
+    let badWhy = null;
+    if (s.reps != null && l) {
+      if (s.reps > MAX_REPS_PER_S * Math.max(20, s.duration_s || 20)) badWhy = 'mehr als 2 Wiederholungen pro Sekunde, nicht möglich';
+      else if (l.med != null && s.reps > l.hi) badWhy = `weit über dem Üblichen (sonst etwa ${l.med})`;
+      else if (l.med != null && s.reps < l.lo) badWhy = `weit unter dem Üblichen (sonst etwa ${l.med}), vermutlich nur teilweise gezählt`;
+    }
+    return { ...s, bad: !!badWhy, badWhy, reps_ok: badWhy ? null : s.reps, unreliable: !!l?.unreliable };
   });
 }

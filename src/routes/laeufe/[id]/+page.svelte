@@ -4,6 +4,9 @@
   import { goto } from '$app/navigation';
   import { fmtDate, fmtTime, fmtDur, fmtKm, fmtPace, fmtNum, fmtDelta } from '$lib/format.js';
   import { enhance } from '$app/forms';
+  import HrMaxForm from '$lib/components/HrMaxForm.svelte';
+  import Verdict from '$lib/components/Verdict.svelte';
+  import Info from '$lib/components/Info.svelte';
   let { data, form } = $props();
 
   // Abschnitt festlegen: zwei Klicks ins Höhenprofil setzen Anfang und Ende
@@ -58,6 +61,9 @@
   const fmtMin = (m) => `${Math.floor(m)}:${String(Math.round((m % 1) * 60)).padStart(2, '0')}`;
   const d = (k) => (data.vs && data.run[k] != null && data.vs[k] != null ? data.run[k] - data.vs[k] : null);
   const cls = (v, lowerIsBetter = true) => (v == null || v === 0 ? '' : (v < 0) === lowerIsBetter ? 'delta-good' : 'delta-bad');
+  const pr = $derived(data.protocol);
+  const VERDICT = { erreicht: ['delta-good', 'Ziel erreicht'], teilweise: ['', 'Ziel teilweise erreicht'], 'zu locker': ['delta-bad', 'Zu locker für ein 4×4'] };
+  const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
   const common = (P) => ({ marginLeft: 48, x: { label: 'km', grid: true }, color: colors });
 </script>
 
@@ -74,6 +80,8 @@
       </select>
     </label>
   </div>
+
+  {#if data.feedback}<Verdict v={data.feedback} />{/if}
 
   <section class="kpis">
     <div class="kpi"><b>{fmtDur(data.run.duration_s)}</b><span>Zeit <span class={cls(d('duration_s'))}>{fmtDelta(d('duration_s'), 0, ' s')}</span></span></div>
@@ -108,13 +116,13 @@
         </form>
       {/if}
       {#if form?.error}<p class="small delta-bad">{form.error}</p>{:else if form?.created}<p class="small delta-good">Abschnitt „{form.created}“ gespeichert. Er gilt für alle Läufe dieser Route.</p>{/if}
-      <h3>Pace</h3>
+      <h3>Pace <span class="muted small">· ↑ schneller</span></h3>
       <Plot height={150} onhover={(v) => (hover = v)} make={(w, P) => ({ ...common(P), y: { label: 'min/km', grid: true, reverse: true, tickFormat: fmtMin, ticks: 5 },
         marks: [...bandMarks(P), P.lineY(both.filter((p) => p.pace), { x: 'km', y: 'pace', stroke: 'lauf', z: 'lauf' }),
           P.ruleX(A, P.pointerX({ x: 'km', stroke: 'var(--muted)' })), P.tip(A.filter((p) => p.pace), P.pointerX({ x: 'km', y: 'pace', title: (p) => `km ${p.km.toFixed(2)}\nPace ${fmtMin(p.pace)} · Puls ${p.hr ?? '–'}` }))] })} />
-      <h3>Puls</h3>
+      <h3>Puls <Info><p>Puls entlang der Strecke. Hellblau hinterlegt: Belastungsintervalle.{pr ? ` Gestrichelt: Zielbereich des 4×4 (${pr.lo}–${pr.hi} bpm).` : ''}</p><p>Beim 4×4 soll der Puls in jedem hellblauen Bereich gegen Ende zwischen die gestrichelten Linien steigen und in den Pausen deutlich fallen.</p>{#if data.vs}<p>Orange: der Vergleichslauf.</p>{/if}</Info></h3>
       <Plot height={150} onhover={(v) => (hover = v)} make={(w, P) => ({ ...common(P), y: { label: 'bpm', grid: true, zero: false },
-        marks: [...bandMarks(P), ...(data.zone ? [P.rectY([data.zone], { y1: 'low', y2: 'high', fill: 'var(--good)', fillOpacity: 0.1 })] : []), P.lineY(both.filter((p) => p.hr), { x: 'km', y: 'hr', stroke: 'lauf', z: 'lauf' }),
+        marks: [...bandMarks(P), ...(data.zone ? [P.rectY([data.zone], { y1: 'low', y2: 'high', fill: 'var(--good)', fillOpacity: 0.1 })] : []), ...(pr ? [P.ruleY([pr.lo, pr.hi], { stroke: 'var(--good)', strokeDasharray: '4 3' })] : []), P.lineY(both.filter((p) => p.hr), { x: 'km', y: 'hr', stroke: 'lauf', z: 'lauf' }),
           P.ruleX(A, P.pointerX({ x: 'km', stroke: 'var(--muted)' })), P.dot(A.filter((p) => p.hr), P.pointerX({ x: 'km', y: 'hr', fill: 'var(--fg)', r: 3 }))] })} />
     </div>
   </section>
@@ -146,6 +154,47 @@
           {/each}
         </tbody>
       </table></div>
+    </section>
+  {/if}
+
+  {#if pr}
+    <section class="panel">
+      <div class="row">
+        <h2>Vergleich mit dem norwegischen 4×4</h2>
+        {#if pr.flags.length}<span class="chip warn">{VERDICT[pr.verdict][1]}? Messung unsicher</span>{:else}<span class="{VERDICT[pr.verdict][0]}"><b>{VERDICT[pr.verdict][1]}</b></span>{/if}
+      </div>
+      <p class="muted small">Soll: 4 × 4 min Belastung bei 85–95 % HFmax ({pr.lo}–{pr.hi} bpm, im Pulsdiagramm gestrichelt), dazwischen 3 min lockere Erholung unter etwa 70 % ({pr.recHi} bpm). Der Puls braucht 1–2 min zum Ansteigen; entscheidend sind die letzten 2 min jedes Intervalls. Ziel: zusammen mindestens 8 min im Bereich.</p>
+      <section class="kpis">
+        <div class="kpi"><b>{fmtDur(pr.zoneS)}</b><span>im Zielbereich (Soll ≥ 8:00){pr.aboveS > 30 ? ` · ${fmtDur(pr.aboveS)} darüber` : ''}</span></div>
+        <div class="kpi"><b>{fmtNum(pr.workHr)}</b><span>Ø Puls Belastung · {pct(pr.workPct)} HFmax</span></div>
+        <div class="kpi"><b>{fmtNum(pr.recHr)}</b><span>Ø Puls Erholung</span></div>
+        <div class="kpi"><b class={pr.gap != null && pr.gap < 10 ? 'delta-bad' : ''}>{fmtNum(pr.gap)} bpm</b><span>Unterschied Belastung–Erholung</span></div>
+        <div class="kpi"><b>{fmtPace(pr.workSpeed)} / {fmtPace(pr.recSpeed)}</b><span>Pace Belastung / Erholung</span></div>
+      </section>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Intervall</th><th class="num">Pace</th><th class="num">Ø Puls</th><th class="num">% HFmax</th><th class="num">Max</th><th class="num">Zeit im Bereich</th><th class="num">Letzte 2 min im Bereich</th><th class="num">Ø Puls Erholung danach</th></tr></thead>
+        <tbody>
+          {#each pr.intervals as iv}
+            <tr>
+              <td>Intervall {iv.n}</td>
+              <td class="num">{fmtPace(iv.avg_speed)}</td>
+              <td class="num">{fmtNum(iv.avg_hr)}</td>
+              <td class="num {iv.pct >= 0.85 ? 'delta-good' : ''}">{pct(iv.pct)}</td>
+              <td class="num">{fmtNum(iv.max_hr)}</td>
+              <td class="num">{fmtDur(iv.inside + iv.above)}</td>
+              <td class="num {iv.tailShare >= 0.8 ? 'delta-good' : iv.tailShare < 0.3 ? 'delta-bad' : ''}">{pct(iv.tailShare)}</td>
+              <td class="num {iv.rec?.avg_hr > pr.recHi ? 'delta-bad' : ''}">{fmtNum(iv.rec?.avg_hr)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table></div>
+      {#if pr.flags.length}
+        <div class="small">
+          <p><span class="chip warn">Pulsmessung prüfen</span> Der Puls passt hier nicht zum Tempo. Das deutet eher auf einen Messfehler am Handgelenk hin als auf echte Anstrengung:</p>
+          <ul>{#each pr.flags as f}<li>{f}</li>{/each}</ul>
+        </div>
+      {/if}
+      <HrMaxForm hrMax={data.hrMax?.value} own={data.hrMax?.own} {form} />
     </section>
   {/if}
 

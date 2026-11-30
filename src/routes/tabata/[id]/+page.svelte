@@ -2,6 +2,8 @@
   import Plot from '$lib/components/Plot.svelte';
   import { fmtDate, fmtTime, fmtDur, fmtNum } from '$lib/format.js';
   import { toBlocks, blockSummary } from '$lib/blocks.js';
+  import Verdict from '$lib/components/Verdict.svelte';
+  import Info from '$lib/components/Info.svelte';
   let { data } = $props();
   const L = (e) => data.labels[e]?.label ?? e;
   const work = $derived(data.sets.filter((s) => s.round > 0));
@@ -16,6 +18,9 @@
   const mean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
   const prevAvg = (block, pos) => { const pb = prevBlocks.find((x) => x.sig === block.sig); return pb ? mean(repsAt(pb, pos)) : null; };
   const maxReps = $derived(Math.max(1, ...work.map((s) => s.reps_ok ?? 0)));
+  const workHr = $derived(mean(work.map((s) => s.avg_hr).filter(Boolean)));
+  const lateHr = $derived(mean(work.filter((s) => s.round >= Math.max(...work.map((x) => x.round)) - 1).map((s) => s.avg_hr).filter(Boolean)));
+  const hm = $derived(data.hrMax?.value);
   const hrData = $derived(data.sets.filter((s) => s.avg_hr).map((s) => ({ ...s, t: new Date(s.start_time), label: L(s.exercise) })));
 </script>
 
@@ -24,6 +29,8 @@
     <p class="muted small"><a href="/tabata">← Tabata</a></p>
     <h1>{fmtDate(data.a.start_time)}, {fmtTime(data.a.start_time)}</h1>
   </div>
+
+  {#if data.feedback}<Verdict v={data.feedback} />{/if}
 
   <section class="kpis">
     <div class="kpi"><b>{blockSummary(blocks)}</b><span>Runden × Übungen{blocks.length > 1 ? ` in ${blocks.length} Blöcken` : ''}</span></div>
@@ -61,7 +68,7 @@
   {/if}
 
   <section class="panel">
-    <h2>Wiederholungen pro Runde</h2>
+    <h2>Wiederholungen pro Runde <Info><p>Jede Zeile eine Übung, jede Spalte eine Runde. Je dunkler die Zelle, desto mehr Wiederholungen.</p><p>Gut ist: Die Zahlen bleiben über die Runden ähnlich. Ein starker Abfall nach rechts heisst: zu schnell gestartet. «vorher» zeigt den Schnitt der letzten Einheit mit derselben Übungsfolge, grün = heute mehr.</p><p>Durchgestrichen: vermutlich Zählfehler der Uhr. Fahr mit der Maus darüber, um den Grund zu sehen.</p></Info></h2>
     <p class="muted small">Je dunkler, desto mehr Wiederholungen. Leer: nicht gezählt. Durchgestrichen: vermutlich Zählfehler.{#if data.prev}{' '}Vergleich: Ø der Einheit vom <a href="/tabata/{data.prev.id}">{fmtDate(data.prev.start_time)}</a>.{/if}</p>
     {#each blocks as block}
       {#if blocks.length > 1}<h3>Block {block.no} · {block.rounds.length} {block.rounds.length === 1 ? 'Runde' : 'Runden'} à {block.seq.length} {block.seq.length === 1 ? 'Übung' : 'Übungen'}</h3>{/if}
@@ -76,7 +83,7 @@
                 <td>{L(sl.exercise)}</td>
                 {#each block.rounds as r}
                   {@const c = cell(r, sl.pos)}
-                  <td class="num heat" class:bad={c?.bad} style:--a={c?.reps_ok != null ? Math.min(1, c.reps_ok / maxReps) : 0} title={c?.bad ? 'Vermutlich Zählfehler, nicht im Schnitt' : c?.avg_hr ? `Puls Ø ${Math.round(c.avg_hr)}` : ''}>{c?.reps ?? ''}</td>
+                  <td class="num heat" class:bad={c?.bad} style:--a={c?.reps_ok != null ? Math.min(1, c.reps_ok / maxReps) : 0} title={c?.bad ? `Vermutlich Zählfehler: ${c.badWhy}` : c?.avg_hr ? `Puls Ø ${Math.round(c.avg_hr)}` : ''}>{c?.reps ?? ''}</td>
                 {/each}
                 <td class="num"><b>{fmtNum(avg, 1)}</b></td>
                 {#if data.prev}<td class="num {avg != null && pv != null ? (avg >= pv ? 'delta-good' : 'delta-bad') : ''}">{fmtNum(pv, 1)}</td>{/if}
@@ -90,11 +97,12 @@
   </section>
 
   <section class="panel">
-    <h2>Puls pro Intervall</h2>
+    <h2>Puls in den Arbeitsintervallen Ø {fmtNum(workHr)} bpm{hm ? ` (${Math.round((workHr / hm) * 100)} % HFmax)` : ''}{lateHr && hm ? `, in den letzten Runden ${Math.round((lateHr / hm) * 100)} %` : ''} <Info><p>Jeder Punkt ein Intervall (orange: Arbeit, grau: Aufwärmen und Ausklang). Der senkrechte Strich reicht bis zum Maximalpuls im Intervall.</p><p>Bei einem 20/10-Zirkel steigt der Puls von Runde zu Runde. In den letzten Runden liegt er typischerweise bei 80–90 % der HFmax (gestrichelt: 80 %). Bleibt er deutlich darunter, war die Einheit eher locker. Bei Kraftübungen ist das aber weniger wichtig als die Wiederholungen.</p></Info></h2>
     <Plot height={220} make={(w, P) => ({
       x: { type: 'utc', label: null, tickFormat: (d) => d.toLocaleTimeString('de-CH', { timeZone: 'Europe/Zurich', hour: '2-digit', minute: '2-digit' }) },
       y: { label: 'bpm', grid: true, zero: false },
       marks: [
+        ...(hm ? [P.ruleY([Math.round(hm * 0.8)], { stroke: 'var(--good)', strokeDasharray: '4 3' })] : []),
         P.ruleX(hrData, { x: 't', y1: (d) => d.avg_hr, y2: (d) => d.max_hr, stroke: 'var(--line)', strokeWidth: 3 }),
         P.dot(hrData, { x: 't', y: 'avg_hr', fill: (d) => (d.round === 0 ? 'var(--muted)' : 'var(--accent-2)'), r: 3.5, tip: true,
           title: (d) => `${d.label}${d.round ? ` · Runde ${d.round}` : d.idx < firstWork ? ' · Aufwärmen' : ' · Ausklang'}\nØ ${Math.round(d.avg_hr)} · max ${d.max_hr} bpm${d.reps != null ? `\n${d.reps} Wdh.` : ''}` })

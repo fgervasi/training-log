@@ -2,11 +2,18 @@
   import { goto } from '$app/navigation';
   import Plot from '$lib/components/Plot.svelte';
   import { fmtDate, fmtTime, fmtNum, fmtDelta, fmtDur, fmtKm } from '$lib/format.js';
+  import Info from '$lib/components/Info.svelte';
   let { data } = $props();
   const L = (e) => data.labels?.[e]?.label ?? e;
   const hasZone = $derived(data.runs?.some((r) => r.zone) ?? false);
+  const has4x4 = $derived(data.runs?.some((r) => r.p4x4) ?? false);
   const avgPerWeek = $derived(data.weeks?.length ? data.weeks.reduce((s, w) => s + w.n, 0) / data.weeks.length : 0);
   const share = (n) => (data.total ? n / data.total : 0);
+  const cmp = $derived(data.compare);
+  const pctS = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v * 100))} %`);
+  const cmpTitle = $derived(!cmp?.ranked.length ? 'Kraftpläne im Vergleich'
+    : cmp.ranked.length === 1 ? `Kraftpläne im Vergleich: nur ${cmp.ranked[0].title} hat genug Einheiten`
+    : `Am schnellsten vorwärts: ${cmp.best.title} (${pctS(cmp.best.per4w)} Wiederholungen pro 4 Wochen)`);
   const doneCount = $derived(data.tracked?.filter((e) => e.sessions > 0).length ?? 0);
 </script>
 
@@ -42,7 +49,7 @@
       <h2>Läufe</h2>
       <p class="muted small">Zugeordnet über den Namen des Garmin-Workouts. Intervalle und Verlauf je Intervall findest du auf der Seite der Route.</p>
       <div class="tablewrap"><table>
-        <thead><tr><th>Datum</th><th>Workout</th><th class="num">Dauer</th><th class="num">Distanz</th><th class="num">Ø Puls</th><th class="num">Intervalle</th><th class="num">Ø Puls Belastung</th>{#if hasZone}<th class="num">Im Zielpuls</th>{/if}</tr></thead>
+        <thead><tr><th>Datum</th><th>Workout</th><th class="num">Dauer</th><th class="num">Distanz</th><th class="num">Ø Puls</th><th class="num">Intervalle</th><th class="num">Ø Puls Belastung</th>{#if hasZone}<th class="num">Im Zielpuls</th>{/if}{#if has4x4}<th class="num" title="Zeit über 85 % HFmax, Soll mindestens 8 min">4×4</th>{/if}</tr></thead>
         <tbody>
           {#each data.runs as r}
             <tr class="link" onclick={() => (location.href = `/laeufe/${r.id}`)}>
@@ -50,12 +57,56 @@
               <td class="num">{fmtDur(r.duration_s)}</td><td class="num">{fmtKm(r.distance_m)} km</td><td class="num">{fmtNum(r.avg_hr)}</td>
               <td class="num">{r.intervals > 1 ? r.intervals : ''}</td><td class="num">{r.intervals > 1 ? fmtNum(r.work_hr) : ''}</td>
               {#if hasZone}<td class="num">{r.zone ? `${Math.round(r.zone.share * 100)} %` : ''}</td>{/if}
+              {#if has4x4}<td class="num {r.p4x4?.flagged ? '' : r.p4x4?.verdict === 'erreicht' ? 'delta-good' : r.p4x4?.verdict === 'zu locker' ? 'delta-bad' : ''}" title={r.p4x4?.flagged ? 'Puls passt nicht zum Tempo, Messung prüfen' : r.p4x4?.verdict}>{r.p4x4 ? `${fmtDur(r.p4x4.zoneS)}${r.p4x4.flagged ? ' ⚠' : ''}` : ''}</td>{/if}
             </tr>
           {/each}
         </tbody>
       </table></div>
     </section>
   {:else}
+    {#if cmp?.plans.length}
+      <section class="panel">
+        <h2>{cmpTitle} <Info><p>Die Pläne enthalten verschiedene Übungen. Darum vergleicht die App nicht die absolute Zahl der Wiederholungen, sondern den <b>Fortschritt innerhalb des Plans</b>: Ø der ersten 3 Einheiten gegen die letzten 3, je Übung. «Fortschritt» ist der Median über alle Übungen.</p><p><b>Pro 4 Wochen</b> rechnet den Fortschritt auf ein gleiches Zeitfenster um. Grundlage ist der Abstand zwischen den ersten und den letzten Einheiten jeder Übung. So sind kurze und lange Pläne vergleichbar, und die Rangfolge im Titel richtet sich danach. Zu Beginn eines Plans geht es meist schneller voran als später. Kurze Pläne wirken darum pro 4 Wochen leicht besser.</p><p>Als «besser» oder «schlechter» zählt eine Übung erst ab ±10 %. Weniger ist normale Schwankung. Unzuverlässig gezählte Übungen und Zählfehler sind ausgelassen.</p><p>Vorsicht beim Deuten: Spätere Pläne starten auf höherem Niveau und steigern sich darum oft langsamer. Auch Jahreszeit, Ferien und Krankheit spielen mit. Unter 8 Einheiten sagt der Vergleich wenig.</p></Info></h2>
+        <p class="muted small">↑ mehr Fortschritt pro 4 Wochen ist besser · Klick auf einen Plan zeigt seine Übungen</p>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Plan</th><th>Zeitraum</th><th class="num">Einheiten</th><th class="num">pro Woche</th><th class="num">Fortschritt gesamt</th><th class="num">pro 4 Wochen</th><th class="num">Übungen besser / gleich / schlechter</th><th></th></tr></thead>
+          <tbody>
+            {#each cmp.plans as p}
+              <tr class="link" class:sel={p.id === data.sel.id} onclick={() => goto(`?id=${p.id}`, { noScroll: true })}>
+                <td><b>{p.title}</b></td>
+                <td class="small">{fmtDate(p.firstDate)} – {fmtDate(p.lastDate)}</td>
+                <td class="num">{p.n}</td>
+                <td class="num">{fmtNum(p.perWeek, 1)}</td>
+                <td class="num">{pctS(p.progress)} <span class="muted small">in {fmtNum((new Date(p.lastDate) - new Date(p.firstDate)) / 6048e5 + 1, 0)} Wo.</span></td>
+                <td class="num {!p.enough ? '' : p.per4w >= 0.03 ? 'delta-good' : p.per4w <= -0.03 ? 'delta-bad' : ''}"><b>{pctS(p.per4w)}</b></td>
+                <td class="num"><span class="delta-good">{p.up}</span> / {p.exercises.length - p.up - p.down} / <span class="delta-bad">{p.down}</span></td>
+                <td>{#if !p.enough}<span class="chip warn">wenig Daten</span>{/if}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table></div>
+        {#if cmp.shared.length}
+          <details class="small">
+            <summary>Übungen, die in mehreren Plänen vorkommen ({cmp.shared.length})</summary>
+            <p class="muted">Ø Wiederholungen pro Intervall am Anfang → Ende des Plans. So siehst du, ob eine Übung im neueren Plan auf höherem Niveau weiterging.</p>
+            <div class="tablewrap"><table>
+              <thead><tr><th>Übung</th>{#each cmp.plans as p}<th class="num">{p.title}</th>{/each}</tr></thead>
+              <tbody>
+                {#each cmp.shared as x}
+                  <tr><td>{x.label}</td>
+                    {#each cmp.plans as p}
+                      {@const e = x.plans[p.id]}
+                      <td class="num">{#if e}{fmtNum(e.first, 1)} → {fmtNum(e.last, 1)} <span class={e.ratio >= 1.1 ? 'delta-good' : e.ratio <= 0.9 ? 'delta-bad' : 'muted'}>({pctS(e.ratio - 1)})</span>{:else}<span class="muted">–</span>{/if}</td>
+                    {/each}
+                  </tr>
+                {/each}
+              </tbody>
+            </table></div>
+          </details>
+        {/if}
+      </section>
+    {/if}
+
     <section class="kpis">
       <div class="kpi"><b>{data.total}</b><span>Einheiten mit diesem Plan{#if data.firstDate} ({data.firstDate} bis {data.lastDate}){/if}</span></div>
       <div class="kpi"><b>{doneCount} / {data.tracked.length}</b><span>geplante Übungen mindestens einmal gemacht</span></div>
@@ -107,6 +158,7 @@
 </main>
 
 <style>
+  tr.sel td { background: var(--soft); }
   tr.dim td { color: var(--muted); }
   .bar { width: 120px; height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
   .bar span { display: block; height: 100%; background: var(--accent); }

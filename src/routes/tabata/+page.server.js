@@ -12,7 +12,7 @@ export function load({ url }) {
     FROM activity a JOIN strength_set s ON s.activity_id = a.id WHERE a.type = 'tabata' GROUP BY a.id ORDER BY a.start_time DESC`).all()
     .map((s) => ({ ...s, plan: planForActivity(s.local_date, s.workout)?.title ?? null }));
   const limits = repLimits();
-  const setsOf = db.prepare('SELECT round, pos, exercise, reps FROM strength_set WHERE activity_id = ? AND round > 0');
+  const setsOf = db.prepare('SELECT round, pos, exercise, reps, duration_s FROM strength_set WHERE activity_id = ? AND round > 0');
   for (const s of sessions) {
     const ss = markReps(setsOf.all(s.id), limits);
     s.blocks = blockSummary(toBlocks(ss));
@@ -37,7 +37,7 @@ export function load({ url }) {
   const exercises = db.prepare(`SELECT exercise, COUNT(DISTINCT activity_id) AS sessions, MAX(start_time) AS last, COUNT(reps) AS counted
     FROM strength_set WHERE round > 0 GROUP BY exercise ORDER BY last DESC, sessions DESC`).all();
   const ex = url.searchParams.get('ex') || exercises[0]?.exercise;
-  const sets = markReps(db.prepare(`SELECT s.activity_id, a.start_time, s.round, s.exercise, s.reps, s.avg_hr FROM strength_set s JOIN activity a ON a.id = s.activity_id
+  const sets = markReps(db.prepare(`SELECT s.activity_id, a.start_time, s.round, s.exercise, s.reps, s.duration_s, s.avg_hr FROM strength_set s JOIN activity a ON a.id = s.activity_id
     WHERE s.exercise = ? AND s.round > 0 ORDER BY a.start_time, s.round`).all(ex), limits);
 
   return { sessions, programs: progList, exercises, ex, sets, labels: exerciseLabels() };

@@ -3,6 +3,7 @@ import { weekOf } from '$lib/server/queries.js';
 import { notionStatus } from '$lib/server/notion-links.js';
 import { lastSync } from '$lib/server/sync.js';
 import { autoNameRoutes } from '$lib/server/route-names.js';
+import { overview, weekReview, goals } from '$lib/server/feedback.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
 
@@ -49,6 +50,6 @@ export function load({ url }) {
     kpis, total: db.prepare('SELECT COUNT(*) n FROM activity').get().n,
     month, prevMonth: shift(-1), nextMonth: shift(1), isCurrent: month === today.slice(0, 7),
     hasPrev: range.a ? range.a.slice(0, 7) < month : false,
-    weeks, notion: notionStatus(), sync: lastSync()
+    weeks, notion: notionStatus(), sync: lastSync(), course: overview(), review: weekReview(), goals: goals()
   };
 }

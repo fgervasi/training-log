@@ -2,6 +2,8 @@ import { getDb } from '$lib/server/db.js';
 import { strengthPlans, runningPlans, planExercises, planForActivity, stems } from '$lib/server/notion-links.js';
 import { exerciseLabels, markReps, weekOf } from '$lib/server/queries.js';
 import { lapsOf, zoneTime } from '$lib/server/laps.js';
+import { check4x4, hrMax, routeRefs } from '$lib/server/protocol.js';
+import { comparePlans } from '$lib/server/plan-compare.js';
 
 const NOT_TRACKED = /warm|massage|foam|stretch|mobil|cool|dehn/i;   // diese Arten erfasst die Uhr nicht als Sätze
 const mean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
@@ -28,9 +30,12 @@ export function load({ url }) {
 
   if (sel.kind === 'run') {
     const plan = rPlans.find((p) => p.id === sel.id);
+    const hm = hrMax(), refCache = new Map();
+    const refsOf = (id) => { if (!refCache.has(id)) refCache.set(id, routeRefs(id)); return refCache.get(id); };
     const runs = runsForPlan(db, plan).map((r) => {
-      const laps = lapsOf(r.id), work = laps.filter((l) => l.work);
-      return { ...r, intervals: work.length, work_hr: mean(work.map((l) => l.avg_hr).filter(Boolean)), zone: zoneTime(r.id, laps) };
+      const laps = lapsOf(r.id), work = laps.filter((l) => l.work), c = check4x4(r.id, laps, hm, refsOf(r.route_id));
+      return { ...r, intervals: work.length, work_hr: mean(work.map((l) => l.avg_hr).filter(Boolean)), zone: zoneTime(r.id, laps),
+        p4x4: c ? { verdict: c.verdict, zoneS: c.zoneS, flagged: c.flags.length > 0 } : null };
     });
     const weeks = {};
     for (const r of runs) { const w = weekOf(r.local_date); weeks[w] = (weeks[w] ?? 0) + 1; }
@@ -76,7 +81,7 @@ export function load({ url }) {
     (extra[s.exercise] ??= { exercise: s.exercise, mapped: !!map[s.exercise], sessions: new Set() }).sessions.add(s.activity_id);
   }
   return {
-    plans, sel, total: sessions.length,
+    plans, sel, total: sessions.length, compare: comparePlans(sPlans, planOf, tabata),
     firstDate: sessions[0]?.local_date ?? null, lastDate: sessions.at(-1)?.local_date ?? null,
     tracked: planned.filter((e) => e.tracked).sort((a, b) => b.sessions - a.sessions),
     untracked: planned.filter((e) => !e.tracked),
