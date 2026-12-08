@@ -1,14 +1,14 @@
 /* Ruhige, datenorientierte Oberfläche: helle Fläche, ein kühler Akzent, tabellarische Ziffern */
 :root {
   --bg: #f4f6f7; --panel: #ffffff; --fg: #18232b; --muted: #5d6c77; --line: #dbe2e7;
-  --accent: #1f6f9f; --accent-2: #d2652d; --good: #2f8f6a; --bad: #c0392b; --soft: #e8f1f7;
+  --accent: #1f6f9f; --accent-2: #d2652d; --pause: #7a6a9e; --good: #2f8f6a; --bad: #c0392b; --soft: #e8f1f7;
   --font: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --mono: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #11181d; --panel: #182229; --fg: #e5ecf0; --muted: #94a3ad; --line: #2b3943;
-    --accent: #6cb6e3; --accent-2: #f08a4b; --good: #52c08f; --bad: #ef6a5a; --soft: #1d3240; color-scheme: dark; }
+    --accent: #6cb6e3; --accent-2: #f08a4b; --pause: #b4a4dc; --good: #52c08f; --bad: #ef6a5a; --soft: #1d3240; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); }
@@ -46,5 +46,6 @@ button.btn.ghost { background: transparent; color: var(--accent); }
 .empty { padding: 24px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
 code { font-family: var(--mono); font-size: 13px; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
 .chip { display: inline-block; font: 600 11px var(--mono); padding: 2px 7px; border-radius: 999px; background: var(--soft); color: var(--accent); }
+.chip.pausechip { background: color-mix(in srgb, var(--pause) 15%, transparent); color: var(--pause); }
 .chip.warn { background: color-mix(in srgb, var(--accent-2) 15%, transparent); color: var(--accent-2); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

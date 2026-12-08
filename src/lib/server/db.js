@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS notion_schema (
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
+-- Pausen ohne normales Training (krank, verletzt, angeschlagen, ferien)
+CREATE TABLE IF NOT EXISTS pause (
+  id         INTEGER PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  start_date TEXT NOT NULL,                -- YYYY-MM-DD
+  end_date   TEXT NOT NULL,                -- YYYY-MM-DD, einschliesslich
+  note       TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Runden eines Laufs (Garmin-Laps), z. B. die Intervalle des Norwegischen Protokolls
 CREATE TABLE IF NOT EXISTS lap (
   activity_id INTEGER NOT NULL REFERENCES activity(id) ON DELETE CASCADE,

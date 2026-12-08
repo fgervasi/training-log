@@ -7,7 +7,9 @@
   const L = (e) => data.labels?.[e]?.label ?? e;
   const hasZone = $derived(data.runs?.some((r) => r.zone) ?? false);
   const has4x4 = $derived(data.runs?.some((r) => r.p4x4) ?? false);
-  const avgPerWeek = $derived(data.weeks?.length ? data.weeks.reduce((s, w) => s + w.n, 0) / data.weeks.length : 0);
+  // Wochen mit 4 und mehr Pausentagen zählen nicht in den Schnitt
+  const activeWeeks = $derived((data.weeks ?? []).filter((w) => w.pd < 4));
+  const avgPerWeek = $derived(activeWeeks.length ? activeWeeks.reduce((s, w) => s + w.n, 0) / activeWeeks.length : 0);
   const share = (n) => (data.total ? n / data.total : 0);
   const cmp = $derived(data.compare);
   const pctS = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v * 100))} %`);
@@ -33,7 +35,7 @@
   {:else if data.sel.kind === 'run'}
     <section class="kpis">
       <div class="kpi"><b>{data.runs.length}</b><span>Läufe mit passendem Garmin-Workout seit {data.sel.range.start}</span></div>
-      <div class="kpi"><b>{fmtNum(avgPerWeek, 1)}</b><span>Läufe pro Woche im Schnitt</span></div>
+      <div class="kpi"><b>{fmtNum(avgPerWeek, 1)}</b><span>Läufe pro Woche im Schnitt{data.weeks.length > activeWeeks.length ? `, ohne ${data.weeks.length - activeWeeks.length} Pausenwoche(n)` : ''}</span></div>
       <div class="kpi"><b>{data.runs[0] ? fmtDate(data.runs[0].start_time) : '–'}</b><span>zuletzt</span></div>
       <div class="kpi"><b><a href={data.sel.url} target="_blank" rel="noreferrer">{data.sel.title}</a></b><span>in Notion öffnen{#if data.variations[0]?.reps}{' · '}Vorgabe {data.variations[0].reps}{/if}</span></div>
     </section>
@@ -42,7 +44,7 @@
       <Plot height={200} make={(w, P) => ({
         x: { type: 'band', label: null, tickFormat: (d) => new Date(d).toLocaleDateString('de-CH', { day: 'numeric', month: 'short' }), ticks: data.weeks.filter((_, i) => i % 4 === 0).map((d) => d.week) },
         y: { label: 'Läufe', grid: true, ticks: Array.from({ length: Math.max(1, ...data.weeks.map((d) => d.n)) + 1 }, (_, i) => i), tickFormat: 'd' },
-        marks: [P.barY(data.weeks, { x: 'week', y: 'n', fill: 'var(--accent)', tip: true, title: (d) => `Woche ab ${d.week}: ${d.n} Läufe` }), P.ruleY([0])]
+        marks: [P.barY(data.weeks.filter((d) => d.pd), { x: 'week', y: () => Math.max(1, ...data.weeks.map((x) => x.n)), fill: 'var(--pause)', fillOpacity: 0.15 }), P.barY(data.weeks, { x: 'week', y: 'n', fill: (d) => (d.pd >= 4 ? 'var(--pause)' : 'var(--accent)'), tip: true, title: (d) => `Woche ab ${d.week}: ${d.n} Läufe${d.pd ? ` · ${d.pd} Pausentage` : ''}` }), P.ruleY([0])]
       })} />
     </section>
     <section class="panel">

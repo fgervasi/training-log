@@ -8,6 +8,13 @@ import { exerciseLabels, markReps, repLimits, weekOf } from './queries.js';
 import { fmtDur, fmtPace, fmtNum } from '$lib/format.js';
 import { WEEKLY, GOALS } from './targets.js';
 import { trend } from '$lib/trend.js';
+import { allPauses, pauseOn, afterPause, pauseDaysIn } from './pauses.js';
+import { PAUSE_KINDS } from '$lib/pause-kinds.js';
+
+/** Tage, die für Vergleiche nicht zählen: während einer Pause und in den ersten Tagen nach Krankheit/Verletzung */
+function skipDay(pauses) {
+  return (date) => !!pauseOn(pauses, date) || !!afterPause(pauses, date);
+}
 
 const mean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
 const median = (v) => { const a = v.filter((x) => x != null).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
@@ -147,8 +154,11 @@ export function overview() {
 }
 
 function cardIntensity(db) {
-  const runs = db.prepare("SELECT id, route_id, start_time, workout FROM activity WHERE type = 'run' ORDER BY start_time DESC LIMIT 60").all()
-    .filter((a) => /norweg/i.test(a.workout ?? '')).slice(0, 10);
+  const skip = skipDay(allPauses());
+  const all = db.prepare("SELECT id, route_id, start_time, local_date, workout FROM activity WHERE type = 'run' ORDER BY start_time DESC LIMIT 60").all()
+    .filter((a) => /norweg/i.test(a.workout ?? ''));
+  const skipped = all.slice(0, 10).filter((a) => skip(a.local_date)).length;
+  const runs = all.filter((a) => !skip(a.local_date)).slice(0, 10);
   if (!runs.length) return null;
   const hm = hrMax(), refs = routeRefs(runs[0].route_id);
   const checks = runs.map((r) => check4x4(r.id, undefined, hm, refs)).filter(Boolean);
@@ -161,7 +171,8 @@ function cardIntensity(db) {
     headline: `${good} von ${clean.length} Einheiten im Ziel`,
     facts: [
       { text: `Belastungspuls Ø ${pct(workPct ?? 0)} der HFmax`, ref: 'Ziel 85–95 %', ok: workPct >= 0.85 },
-      ...(checks.length > clean.length ? [{ text: `${checks.length - clean.length} Einheit(en) mit unsicherer Pulsmessung nicht gezählt` }] : [])
+      ...(checks.length > clean.length ? [{ text: `${checks.length - clean.length} Einheit(en) mit unsicherer Pulsmessung nicht gezählt` }] : []),
+      ...(skipped ? [{ text: `${skipped} Einheit(en) während oder kurz nach einer Pause nicht gezählt` }] : [])
     ],
     tip: status === 'good' ? null : `Belastung schneller laufen: In den letzten 2 Minuten jedes Intervalls sollte der Puls über ${checks[0]?.lo ?? '–'} bpm liegen.`,
     why: 'Letzte 10 Läufe mit dem Norwegischen Protokoll. Ziel: mindestens 8 min pro Einheit über 85 % HFmax.'
@@ -173,7 +184,22 @@ function cardRegularity(db) {
   const thisWeek = weekOf(iso(new Date()));
   const from = new Date(thisWeek + 'T12:00:00Z'); from.setUTCDate(from.getUTCDate() - 28);
   const acts = db.prepare('SELECT type, workout, local_date FROM activity WHERE local_date >= ? AND local_date < ?').all(iso(from), thisWeek);
-  const rows = WEEKLY.map((w) => { const avg = acts.filter(w.match).length / 4; return { ...w, avg, share: avg / w.target }; });
+  // Wochen mit Pause: ab 4 Pausentagen zählt die Woche nicht, sonst wird das Ziel anteilig gekürzt
+  const pauses = allPauses();
+  const weeks = [0, 1, 2, 3].map((i) => {
+    const a = new Date(from); a.setUTCDate(a.getUTCDate() + 7 * i);
+    const b = new Date(a); b.setUTCDate(b.getUTCDate() + 6);
+    return { from: iso(a), to: iso(b), pd: pauseDaysIn(pauses, iso(a), iso(b)) };
+  }).filter((w) => w.pd < 4);
+  if (!weeks.length) return { key: 'regularity', status: 'info', title: 'Regelmässigkeit', href: '/', headline: 'Die letzten 4 Wochen waren überwiegend Pause',
+    facts: [], tip: null, why: 'Wochen mit 4 oder mehr Pausentagen (krank, verletzt, Ferien) zählen nicht.' };
+  const rows = WEEKLY.map((w) => {
+    const n = weeks.reduce((s, wk) => s + acts.filter((a) => a.local_date >= wk.from && a.local_date <= wk.to && w.match(a)).length, 0);
+    const tgt = weeks.reduce((s, wk) => s + w.target * (7 - wk.pd) / 7, 0);
+    const avg = n / weeks.length;
+    return { ...w, avg, share: tgt ? n / tgt : 1 };
+  });
+  const pausedWeeks = 4 - weeks.length;
   const met = rows.filter((r) => r.share >= 0.9).length;
   const status = met === rows.length ? 'good' : rows.some((r) => r.share < 0.5) ? 'bad' : 'mid';
   return {
@@ -181,7 +207,7 @@ function cardRegularity(db) {
     headline: `${met} von ${rows.length} Wochenzielen erfüllt`,
     facts: rows.map((r) => ({ text: `${r.label}: Ø ${fmtNum(r.avg, 1)} pro Woche`, ref: `Ziel ${r.target}`, ok: r.share >= 0.9 })),
     tip: status === 'good' ? null : `Am meisten fehlt: ${rows.sort((a, b) => a.share - b.share)[0].label}.`,
-    why: 'Schnitt der letzten 4 vollständigen Wochen. Fortschritt kommt von regelmässigem Training, nicht von einzelnen harten Einheiten.'
+    why: `Schnitt der letzten 4 vollständigen Wochen${pausedWeeks ? `, ohne ${pausedWeeks} Pausenwoche(n)` : ''}. Tage mit eingetragener Pause verkürzen das Ziel anteilig. Fortschritt kommt von regelmässigem Training, nicht von einzelnen harten Einheiten.`
   };
 }
 
@@ -190,7 +216,9 @@ function cardEndurance(db) {
   const route = db.prepare("SELECT route_id, COUNT(*) n FROM activity WHERE type = 'run' AND workout LIKE '%orweg%' AND route_id IS NOT NULL GROUP BY route_id ORDER BY n DESC").get()?.route_id;
   if (!route) return null;
   const hm = hrMax(), refs = routeRefs(route);
+  const skip = skipDay(allPauses());
   const runs = db.prepare("SELECT id, local_date, avg_speed, avg_hr FROM activity WHERE type = 'run' AND route_id = ? AND local_date >= ? AND avg_hr > 0 AND avg_speed > 0").all(route, daysAgo(56))
+    .filter((r) => !skip(r.local_date))
     .filter((r) => !(check4x4(r.id, undefined, hm, refs)?.flags.length));
   const a = runs.filter((r) => r.local_date < daysAgo(28)), b = runs.filter((r) => r.local_date >= daysAgo(28));
   if (a.length < 3 || b.length < 3) return { key: 'endurance', status: 'unsure', title: 'Ausdauer', href: `/laeufe?route=${route}`, headline: 'Zu wenige Läufe für einen Vergleich', facts: [], tip: null, why: '' };
@@ -215,6 +243,8 @@ function cardStrength(db) {
   const limits = repLimits(), labels = exerciseLabels();
   const sets = markReps(db.prepare(`SELECT s.exercise, s.reps, s.duration_s, a.local_date FROM strength_set s JOIN activity a ON a.id = s.activity_id
     WHERE a.type = 'tabata' AND s.round > 0 AND a.local_date >= ?`).all(daysAgo(56)), limits).filter((s) => s.reps_ok != null && !s.unreliable);
+  const skip = skipDay(allPauses());
+  for (let i = sets.length - 1; i >= 0; i--) if (skip(sets[i].local_date)) sets.splice(i, 1);   // Einheiten während/kurz nach einer Pause nicht vergleichen
   const split = daysAgo(28), by = {};
   for (const s of sets) { const e = (by[s.exercise] ??= { a: [], b: [] }); (s.local_date < split ? e.a : e.b).push(s.reps_ok); }
   const rows = Object.entries(by).filter(([, v]) => v.a.length >= 3 && v.b.length >= 3)
@@ -246,7 +276,8 @@ export function weekReview() {
   const end = new Date(start); end.setUTCDate(end.getUTCDate() + 6);
   const acts = db.prepare('SELECT id, type, workout, route_id, start_time, local_date, duration_s, distance_m FROM activity WHERE local_date >= ? ORDER BY start_time').all(iso(start));
   const last = acts.filter((a) => a.local_date < thisWeek), now = acts.filter((a) => a.local_date >= thisWeek);
-  if (!last.length && !now.length) return null;
+  const pauses = allPauses();
+  if (!last.length && !now.length && !pauseDaysIn(pauses, iso(start), iso(new Date()))) return null;
 
   const hm = hrMax(), refsCache = new Map(), limits = repLimits(), labels = exerciseLabels();
   const refsOf = (id) => { if (!refsCache.has(id)) refsCache.set(id, routeRefs(id)); return refsCache.get(id); };
@@ -262,19 +293,26 @@ export function weekReview() {
       v = tabataFeedback(sets, prior, labels);
     }
     const kind = WEEKLY.find((w) => w.match(a));
+    const after = afterPause(pauses, a.local_date);
     return { id: a.id, type: a.type, local_date: a.local_date, label: kind?.one ?? (a.type === 'run' ? 'Lauf' : 'Kraft'),
-      status: v?.status ?? 'info', title: v?.title ?? '', headline: v?.headline ?? '' };
+      status: v?.status ?? 'info', title: v?.title ?? '', headline: (v?.headline ?? '') + (after ? ` · kurz nach Pause (${PAUSE_KINDS[after.kind].plural})` : ''), afterPause: !!after };
   });
-  const count = (list) => WEEKLY.map((w) => ({ label: w.label, n: list.filter(w.match).length, target: w.target }));
-  const lastCount = count(last), nowCount = count(now);
+  // Ziele um Pausentage kürzen (anteilig, gerundet)
+  const todayIso = iso(new Date());
+  const pdLast = pauseDaysIn(pauses, iso(start), iso(end)), pdNow = pauseDaysIn(pauses, thisWeek, todayIso);
+  const count = (list, pd) => WEEKLY.map((w) => ({ label: w.label, n: list.filter(w.match).length, target: Math.round(w.target * (7 - pd) / 7) }));
+  const lastCount = count(last, pdLast), nowCount = count(now, pdNow);
 
   // Fokus: das dringendste Thema zuerst
   const n4 = sessions.filter((s) => s.type === 'run' && /4×4|locker|Ziel|unsicher/i.test(s.title));
   const n4bad = n4.filter((s) => s.status === 'bad' || s.status === 'mid').length;
-  const missing = lastCount.filter((c) => c.n < c.target).sort((a, b) => a.n / a.target - b.n / b.target);
+  const missing = lastCount.filter((c) => c.target > 0 && c.n < c.target).sort((a, b) => a.n / a.target - b.n / b.target);
+  const pauseToday = pauseOn(pauses, todayIso), recovering = afterPause(pauses, todayIso);
   const lo = hm ? Math.round(hm.value * 0.85) : null;
   let focus;
-  if (n4.length && n4bad >= Math.ceil(n4.length / 2)) focus = `Belastung im 4×4 schneller laufen: In den letzten 2 Minuten jedes Intervalls soll der Puls über ${lo} bpm liegen.`;
+  if (pauseToday) focus = pauseToday.kind === 'ferien' ? 'Ferien. Die Wochenziele ruhen für diese Tage.' : `Erhol dich gut. Die Wochenziele ruhen, solange die Pause (${PAUSE_KINDS[pauseToday.kind].plural}) eingetragen ist.`;
+  else if (recovering) focus = 'Nach der Pause behutsam einsteigen: zuerst lockere Läufe und leichtere Krafteinheiten, die harten 4×4 erst, wenn du dich wieder ganz fit fühlst. Diese Tage zählen nicht in die Vergleiche.';
+  else if (n4.length && n4bad >= Math.ceil(n4.length / 2)) focus = `Belastung im 4×4 schneller laufen: In den letzten 2 Minuten jedes Intervalls soll der Puls über ${lo} bpm liegen.`;
   else if (missing.length) focus = `${missing[0].label} einplanen: letzte Woche ${missing[0].n} statt ${missing[0].target}.`;
   else if (sessions.some((s) => s.status === 'unsure')) focus = 'Pulsmessung prüfen: Die Uhr eng tragen oder einen Brustgurt verwenden.';
   else focus = 'So weitermachen. Die Woche war gut.';
@@ -283,7 +321,7 @@ export function weekReview() {
   const fmtD = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return {
     range: `${fmtD(iso(start))} – ${fmtD(iso(end))}`,
-    summary: sessions.length ? `${sessions.length} Einheiten, davon ${good} mit grüner Ampel.` : 'Keine Einheiten in dieser Woche.',
+    summary: (sessions.length ? `${sessions.length} Einheiten, davon ${good} mit grüner Ampel.` : 'Keine Einheiten in dieser Woche.') + (pdLast ? ` ${pdLast} ${pdLast === 1 ? 'Pausentag' : 'Pausentage'}, Ziele entsprechend gekürzt.` : ''),
     sessions, lastCount, nowCount, focus
   };
 }

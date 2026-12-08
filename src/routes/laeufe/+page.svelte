@@ -6,6 +6,16 @@
   import { trend } from '$lib/trend.js';
   let { data, form } = $props();
   const route = $derived(data.routes.find((r) => r.id === data.sel));
+  // Pausen (krank, Ferien …) als graue Bänder in den Zeitverläufen, auf den Datenbereich beschnitten
+  const pb = (P) => {
+    if (!data.runs.length || !data.pauses?.length) return [];
+    const lo = data.runs[0].local_date, hi = data.runs.at(-1).local_date;
+    const bands = data.pauses.filter((p) => p.end_date >= lo && p.start_date <= hi).map((p) => {
+      const e = new Date((p.end_date > hi ? hi : p.end_date) + 'T23:59:00');
+      return { ...p, x1: new Date((p.start_date < lo ? lo : p.start_date) + 'T00:00:00'), x2: e };
+    });
+    return bands.length ? [P.rectX(bands, { x1: 'x1', x2: 'x2', fill: 'var(--pause)', fillOpacity: 0.16 })] : [];
+  };
   const runs = $derived(data.runs.map((r) => ({
     ...r,
     date: new Date(r.start_time),
@@ -102,7 +112,7 @@
           marginLeft: 58,
           x: { type: 'utc', label: null },
           y: { label: 'Minuten', grid: true, tickFormat: fmtMin },
-          marks: [
+          marks: [...pb(P), 
             ...(data.goalS ? [P.ruleY([data.goalS / 60], { stroke: 'var(--accent-2)', strokeWidth: 1.5 }), P.text([{ y: data.goalS / 60 }], { y: 'y', frameAnchor: 'right', text: () => `Ziel ${fmtDur(data.goalS)}`, dy: -8, fill: 'var(--accent-2)', fontSize: 11 })] : []),
             ...(best ? [P.ruleY([best.min], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.text([best], { x: 'date', y: 'min', text: () => 'Bestzeit', dy: -8, fill: 'var(--good)', fontSize: 11 })] : []),
             P.dot(runs, { x: 'date', y: 'min', fill: 'var(--accent)', fillOpacity: 0.5, r: 2.5 }),
@@ -117,7 +127,7 @@
         <Plot height={240} make={(width, P) => ({
           x: { type: 'utc', label: null },
           y: { label: 'Meter pro Herzschlag', grid: true, zero: false },
-          marks: [
+          marks: [...pb(P), 
             P.dot(runs.filter((d) => d.eff), { x: 'date', y: 'eff', fill: 'var(--accent-2)', fillOpacity: 0.5, r: 2.5 }),
             P.lineY(runs.filter((d) => d.eff), P.windowY({ k: 7 }, { x: 'date', y: 'eff', stroke: 'var(--accent-2)', strokeWidth: 2.5 })),
             P.tip(runs.filter((d) => d.eff), P.pointerX({ x: 'date', y: 'eff', title: (d) => `${fmtDate(d.start_time)}\n${d.eff.toFixed(2)} m pro Schlag\nPace ${fmtPace(d.avg_speed)} bei Ø ${fmtNum(d.avg_hr)} bpm` }))
@@ -133,7 +143,7 @@
         <div class="grid2">
           <Plot height={240} make={(w, P) => ({
             marginLeft: 44, x: { type: 'utc', label: null }, y: { label: 'Ø Puls Belastung (bpm)', grid: true, zero: false, domain: zoneHi ? [Math.min(110, ...ivRuns.map((d) => d.avg_hr ?? 200)) - 5, zoneHi + 5] : undefined },
-            marks: [
+            marks: [...pb(P), 
               ...(zoneLo ? [P.rectY([{ y1: zoneLo, y2: zoneHi }], { y1: 'y1', y2: 'y2', fill: 'var(--good)', fillOpacity: 0.15 }), P.text([{ y: zoneHi }], { y: 'y', frameAnchor: 'left', text: () => 'Ziel 4×4', dx: 4, dy: 8, fill: 'var(--good)', fontSize: 11 })] : []),
               P.dot(ivRuns, { x: 'date', y: 'avg_hr', fill: 'var(--accent)', fillOpacity: 0.5, r: 2.5 }),
               P.lineY(ivRuns, P.windowY({ k: 5 }, { x: 'date', y: 'avg_hr', stroke: 'var(--accent)', strokeWidth: 2.5 })),
@@ -141,7 +151,7 @@
           })} />
           <Plot height={240} make={(w, P) => ({
             marginLeft: 44, x: { type: 'utc', label: null }, y: { label: '↑ schneller · Pace Belastung', grid: true, reverse: true, tickFormat: fmtMin, zero: false },
-            marks: [P.dot(ivRuns.filter((d) => d.pace && d.pace < 12), { x: 'date', y: 'pace', fill: 'var(--accent-2)', fillOpacity: 0.5, r: 2.5 }),
+            marks: [...pb(P), P.dot(ivRuns.filter((d) => d.pace && d.pace < 12), { x: 'date', y: 'pace', fill: 'var(--accent-2)', fillOpacity: 0.5, r: 2.5 }),
               P.lineY(ivRuns.filter((d) => d.pace && d.pace < 12), P.windowY({ k: 5 }, { x: 'date', y: 'pace', stroke: 'var(--accent-2)', strokeWidth: 2.5 }))]
           })} />
         </div>
@@ -168,7 +178,7 @@
         <Plot height={200} make={(w, P) => ({
           marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: 'Min. über 85 %', grid: true },
           color: { domain: ['erreicht', 'teilweise', 'zu locker', 'Messung unsicher'], range: ['var(--good)', 'var(--muted)', 'var(--bad)', 'var(--accent-2)'], legend: true },
-          marks: [P.ruleY([8], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(pv, { x: 'date', y: 'min', fill: 'Bewertung', interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
+          marks: [...pb(P), P.ruleY([8], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(pv, { x: 'date', y: 'min', fill: 'Bewertung', interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
             P.tip(pv, P.pointerX({ x: 'date', y: 'min', title: (d) => `${fmtDate(d.start_time)}\n${fmtDur(d.check.zoneS)} über 85 % · ${d.check.verdict}\nØ Belastung ${fmtNum(d.check.workHr)} / Erholung ${fmtNum(d.check.recHr)} bpm${d.flagged ? '\nPulsmessung prüfen' : ''}` }))]
         })} />
         <HrMaxForm hrMax={data.hrMax?.value} own={data.hrMax?.own} {form} />
@@ -181,7 +191,7 @@
         <p class="muted small">↑ höher ist besser · gestrichelt: 70 %</p>
         <Plot height={200} make={(w, P) => ({
           marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: '% im Bereich', grid: true, domain: [0, 100] },
-          marks: [P.ruleY([70], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(zs, { x: 'date', y: 'share', fill: (d) => (d.share >= 70 ? 'var(--good)' : 'var(--muted)'), interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
+          marks: [...pb(P), P.ruleY([70], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(zs, { x: 'date', y: 'share', fill: (d) => (d.share >= 70 ? 'var(--good)' : 'var(--muted)'), interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
             P.tip(zs, P.pointerX({ x: 'date', y: 'share', title: (d) => `${fmtDate(d.start_time)}\n${Math.round(d.share)} % im Bereich ${d.zone.low}–${d.zone.high}\n${fmtDur(d.zone.below)} darunter · ${fmtDur(d.zone.above)} darüber` }))]
         })} />
       </section>
@@ -206,7 +216,7 @@
                 <p class="small">Zuletzt <b class="num">{fmtDur(sLast.s)}</b> · Bestzeit <b class="num">{fmtDur(sBest.s)}</b> am {fmtDate(sBest.start_time)} · in {res.length} von {runs.length} Läufen gefunden</p>
                 <Plot height={180} make={(w, P) => ({
                   marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: 'Zeit', grid: true, tickFormat: (s) => fmtDur(s) },
-                  marks: [P.dot(res, { x: 'date', y: 's', fill: 'var(--accent)', r: 2.5 }), P.lineY(res, P.windowY({ k: 7 }, { x: 'date', y: 's', stroke: 'var(--accent)', strokeWidth: 2 })),
+                  marks: [...pb(P), P.dot(res, { x: 'date', y: 's', fill: 'var(--accent)', r: 2.5 }), P.lineY(res, P.windowY({ k: 7 }, { x: 'date', y: 's', stroke: 'var(--accent)', strokeWidth: 2 })),
                     P.tip(res, P.pointerX({ x: 'date', y: 's', title: (d) => `${fmtDate(d.start_time)}\n${fmtDur(d.s)} · Ø Puls ${fmtNum(d.avg_hr)} · max ${fmtNum(d.max_hr)}` }))]
                 })} />
               {:else}<p class="muted small">In keinem Lauf gefunden.</p>{/if}
@@ -239,7 +249,7 @@
           <tbody>
             {#each [...runs].reverse() as r}
               <tr class="link" onclick={() => (location.href = `/laeufe/${r.id}`)}>
-                <td>{fmtDate(r.start_time)} <span class="muted small">{fmtTime(r.start_time)}</span></td>
+                <td>{fmtDate(r.start_time)} <span class="muted small">{fmtTime(r.start_time)}</span>{#if r.pauseNote}{' '}<span class="chip pausechip" title={r.pauseNote === 'nach' ? 'Kurz nach einer Krankheit oder Verletzung: zählt nicht in die Vergleiche' : 'Während einer eingetragenen Pause'}>{r.pauseNote === 'nach' ? 'nach Pause' : r.pauseNote}</span>{/if}</td>
                 <td class="num">{fmtDur(r.duration_s)}</td>
                 <td class="num">{fmtKm(r.distance_m)} km</td>
                 <td class="num">{fmtPace(r.avg_speed)}</td>

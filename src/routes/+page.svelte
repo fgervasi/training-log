@@ -1,10 +1,23 @@
 <script>
   import ActivityIcon from '$lib/components/ActivityIcon.svelte';
   import Verdict from '$lib/components/Verdict.svelte';
+  import PauseIcon from '$lib/components/PauseIcon.svelte';
+  import { PAUSE_KINDS } from '$lib/pause-kinds.js';
+  import { enhance } from '$app/forms';
   import { fmtDate, fmtTime, fmtDur, fmtKm, fmtNum } from '$lib/format.js';
   import { onMount } from 'svelte';
   import { invalidateAll } from '$app/navigation';
-  let { data } = $props();
+  let { data, form } = $props();
+
+  // Pause eintragen
+  let pauseOpen = $state(false);
+  let pKind = $state('krank'), pStart = $state(''), pEnd = $state(''), pNote = $state('');
+  function openPause(date) {
+    pStart = date ?? data.today; pEnd = pStart; pNote = ''; pauseOpen = true;
+  }
+  const fmtShort = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const pauseRange = (p) => (p.start_date === p.end_date ? fmtShort(p.start_date) : `${fmtShort(p.start_date)} – ${fmtShort(p.end_date)}`);
+  const pauseTip = (p) => `${PAUSE_KINDS[p.kind].label}: ${pauseRange(p)}${p.note ? `\n${p.note}` : ''}`;
 
   const AUTO_SYNC_H = 6;   // automatisch synchronisieren, wenn der letzte Sync älter ist
   let syncing = $state(false);
@@ -106,11 +119,29 @@
       <div class="row">
         <h2 class="month">{monthLabel}</h2>
         <nav class="tabs" aria-label="Monat wählen">
+          <button type="button" onclick={() => openPause()} class:on={pauseOpen}>Pause eintragen</button>
           {#if data.hasPrev}<a href="?monat={data.prevMonth}" data-sveltekit-noscroll aria-label="Vorheriger Monat">‹ Zurück</a>{/if}
           {#if !data.isCurrent}<a href="?" data-sveltekit-noscroll>Heute</a>{/if}
           {#if !data.isCurrent}<a href="?monat={data.nextMonth}" data-sveltekit-noscroll aria-label="Nächster Monat">Weiter ›</a>{/if}
         </nav>
       </div>
+
+      {#if pauseOpen}
+        <form method="POST" action="?/addPause" class="pauseform" use:enhance={() => async ({ result, update }) => { await update({ reset: false }); if (result.type === 'success') pauseOpen = false; }}>
+          <fieldset class="kinds">
+            <legend class="small muted">Art</legend>
+            {#each Object.entries(PAUSE_KINDS) as [key, k]}
+              <label class="kind {key}" class:sel={pKind === key}><input type="radio" name="kind" value={key} bind:group={pKind} /><PauseIcon kind={key} /> {k.label}</label>
+            {/each}
+          </fieldset>
+          <label class="small">Von <input type="date" id="pause-start" name="start" bind:value={pStart} required onchange={() => { if (!pEnd || pEnd < pStart) pEnd = pStart; }} /></label>
+          <label class="small">Bis <input type="date" id="pause-end" name="end" bind:value={pEnd} min={pStart} /></label>
+          <input type="text" id="pause-note" name="note" bind:value={pNote} placeholder="Notiz, z. B. Erkältung oder Engadin" />
+          <button class="btn">Speichern</button>
+          <button type="button" class="btn ghost" onclick={() => (pauseOpen = false)}>Abbrechen</button>
+          {#if form?.pauseError}<span class="small delta-bad">{form.pauseError}</span>{/if}
+        </form>
+      {/if}
 
       <div class="cal" role="grid" aria-label="Aktivitäten im {monthLabel}">
         <div class="head" role="row">
@@ -120,12 +151,16 @@
         {#each data.weeks as w}
           <div class="week" role="row">
             {#each w.days as d}
-              <div class="day" class:out={!d.inMonth} class:today={d.today} role="gridcell">
-                <span class="date">{Number(d.date.slice(8))}</span>
+              <div class="day {d.pause ? `paused p-${d.pause.kind}` : ''}" class:out={!d.inMonth} class:today={d.today} role="gridcell" title={d.pause ? pauseTip(d.pause) : null}>
+                <div class="dayhead">
+                  <span class="date">{Number(d.date.slice(8))}</span>
+                  {#if !d.pause}<button type="button" class="addp" onclick={() => openPause(d.date)} aria-label="Pause ab {fmtShort(d.date)} eintragen" title="Pause eintragen">+</button>{/if}
+                </div>
+                {#if d.pauseLabel}<span class="pchip p-{d.pause.kind}"><PauseIcon kind={d.pause.kind} size={12} /> {PAUSE_KINDS[d.pause.kind].label}</span>{/if}
                 {#each d.acts as a}
-                  <a class="act {a.type}" href={href(a)} title={tip(a)}>
+                  <a class="act {a.type}" href={href(a)} title={tip(a) + (a.afterPause ? `\nKurz nach Pause (${PAUSE_KINDS[a.afterPause].plural})` : '')}>
                     <span class="ico"><ActivityIcon type={a.type} /></span>
-                    <span class="txt"><span class="name">{title(a)}</span><span class="meta">{detail(a)}</span></span>
+                    <span class="txt"><span class="name">{title(a)}</span><span class="meta">{detail(a)}</span>{#if a.afterPause}<span class="after">nach Pause</span>{/if}</span>
                   </a>
                 {/each}
               </div>
@@ -134,14 +169,29 @@
               {#if w.runs || w.tabata}
                 {#if w.runs}<b>{fmtNum(w.km, 1)} km</b><span>{w.runs} {w.runs === 1 ? 'Lauf' : 'Läufe'}</span>{/if}
                 {#if w.tabata}<span>{w.tabata} Tabata</span>{/if}
-              {:else}<span class="muted">–</span>{/if}
+              {:else if !Object.keys(w.pauseKinds).length}<span class="muted">–</span>{/if}
+              {#each Object.entries(w.pauseKinds) as [kind, n]}<span class="psum p-{kind}"><PauseIcon {kind} size={11} /> {n} {n === 1 ? 'Tag' : 'Tage'} {PAUSE_KINDS[kind].plural}</span>{/each}
             </div>
           </div>
         {/each}
       </div>
       <div class="legend small muted">
-        <span><span class="dot run"></span>Lauf</span><span><span class="dot tabata"></span>Tabata / Kraft</span><span>Klick öffnet die Aktivität</span>
+        <span><span class="dot run"></span>Lauf</span><span><span class="dot tabata"></span>Tabata / Kraft</span><span><span class="dot pause"></span>Pause</span><span>Klick öffnet die Aktivität · „+“ in einem Tag trägt ab dort eine Pause ein</span>
       </div>
+      {#if data.monthPauses.length}
+        <div class="plist">
+          <h3>Pausen</h3>
+          {#each data.monthPauses as p (p.id)}
+            <form method="POST" action="?/deletePause" class="prow" use:enhance>
+              <span class="pchip p-{p.kind}"><PauseIcon kind={p.kind} size={12} /> {PAUSE_KINDS[p.kind].label}</span>
+              <span class="small">{pauseRange(p)}</span>
+              {#if p.note}<span class="small muted">{p.note}</span>{/if}
+              <input type="hidden" name="id" value={p.id} />
+              <button class="btn ghost mini" title="Pause löschen">Löschen</button>
+            </form>
+          {/each}
+        </div>
+      {/if}
     </section>
   {/if}
 </main>
@@ -178,5 +228,27 @@
   .sumhead { text-align: left; }
   .legend { display: flex; gap: 16px; flex-wrap: wrap; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-  .dot.run { background: var(--accent); } .dot.tabata { background: var(--accent-2); }
+  .dot.run { background: var(--accent); } .dot.tabata { background: var(--accent-2); } .dot.pause { background: var(--pause); }
+  .dayhead { display: flex; justify-content: space-between; align-items: center; }
+  .addp { visibility: hidden; border: none; background: transparent; color: var(--muted); font: 600 14px var(--font); cursor: pointer; padding: 0 4px; border-radius: 4px; line-height: 1; }
+  .day:hover .addp, .addp:focus-visible { visibility: visible; }
+  .addp:hover { background: var(--soft); color: var(--fg); }
+  .day.paused { background: repeating-linear-gradient(135deg, var(--panel), var(--panel) 6px, color-mix(in srgb, var(--pause) 14%, var(--panel)) 6px, color-mix(in srgb, var(--pause) 14%, var(--panel)) 12px); }
+  .pchip, .psum { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--pause); align-self: flex-start; }
+  .pchip { padding: 2px 6px; border-radius: 999px; background: color-mix(in srgb, var(--pause) 15%, var(--panel)); }
+  .psum { font-weight: 500; }
+  .after { color: var(--pause); font-weight: 600; font-size: 11px; }
+  .pauseform { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .pauseform input[type=date], .pauseform input[type=text] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); }
+  .pauseform input[type=text] { flex: 1 1 220px; }
+  .pauseform label { display: grid; gap: 2px; }
+  .kinds { display: flex; gap: 6px; border: none; padding: 0; margin: 0; flex-wrap: wrap; align-items: center; }
+  .kinds legend { float: left; margin-right: 6px; }
+  .kind { display: inline-flex !important; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: 13px; background: var(--panel); }
+  .kind input { position: absolute; opacity: 0; pointer-events: none; }
+  .kind.sel { border-color: var(--pause); color: var(--pause); background: color-mix(in srgb, var(--pause) 12%, var(--panel)); font-weight: 600; }
+  .kind:has(input:focus-visible) { outline: 2px solid var(--accent); }
+  .plist { display: grid; gap: 6px; }
+  .prow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .mini { padding: 2px 8px; font-size: 12px; }
 </style>

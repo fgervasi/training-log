@@ -2,6 +2,7 @@ import { getDb } from '$lib/server/db.js';
 import { strengthPlans, runningPlans, planExercises, planForActivity, stems } from '$lib/server/notion-links.js';
 import { exerciseLabels, markReps, weekOf } from '$lib/server/queries.js';
 import { lapsOf, zoneTime } from '$lib/server/laps.js';
+import { allPauses, pauseDaysIn } from '$lib/server/pauses.js';
 import { check4x4, hrMax, routeRefs } from '$lib/server/protocol.js';
 import { comparePlans } from '$lib/server/plan-compare.js';
 
@@ -37,6 +38,7 @@ export function load({ url }) {
       return { ...r, intervals: work.length, work_hr: mean(work.map((l) => l.avg_hr).filter(Boolean)), zone: zoneTime(r.id, laps),
         p4x4: c ? { verdict: c.verdict, zoneS: c.zoneS, flagged: c.flags.length > 0 } : null };
     });
+    const pauses = allPauses();
     const weeks = {};
     for (const r of runs) { const w = weekOf(r.local_date); weeks[w] = (weeks[w] ?? 0) + 1; }
     // lückenlose Wochen vom ersten Lauf bis heute
@@ -44,7 +46,8 @@ export function load({ url }) {
     if (runs.length) {
       const last = new Date(weekOf(new Date().toISOString().slice(0, 10)) + 'T12:00:00Z');
       for (let d = new Date(weekOf(runs[0].local_date) + 'T12:00:00Z'); d <= last; d.setUTCDate(d.getUTCDate() + 7)) {
-        const w = d.toISOString().slice(0, 10); list.push({ week: w, n: weeks[w] ?? 0 });
+        const w = d.toISOString().slice(0, 10), e = new Date(d); e.setUTCDate(e.getUTCDate() + 6);
+        list.push({ week: w, n: weeks[w] ?? 0, pd: pauseDaysIn(pauses, w, e.toISOString().slice(0, 10)) });
       }
     }
     return { plans, sel, runs: runs.reverse(), weeks: list, variations: planExercises(plan) };

@@ -6,6 +6,7 @@ import { autoNameRoutes } from '$lib/server/route-names.js';
 import { protocolHistory, hrMax, hrMaxAction } from '$lib/server/protocol.js';
 import { longRouteId } from '$lib/server/feedback.js';
 import { GOALS } from '$lib/server/targets.js';
+import { allPauses, afterPause, pauseOn } from '$lib/server/pauses.js';
 
 export function load({ url }) {
   const db = getDb();
@@ -15,7 +16,9 @@ export function load({ url }) {
   const sel = Number(url.searchParams.get('route')) || routes[0]?.id;
   const runs = db.prepare(`SELECT id, start_time, local_date, duration_s, distance_m, avg_hr, max_hr, ascent_m, avg_speed
     FROM activity WHERE type = 'run' AND route_id = ? ORDER BY start_time`).all(sel);
-  return { routes, sel, runs, segments: sel ? segmentResults(sel) : [], intervals: sel ? intervalHistory(sel) : [], zones: sel ? zoneHistory(sel) : [], protocol: sel ? protocolHistory(sel) : [], hrMax: hrMax(), goalS: sel && sel === longRouteId() ? GOALS.longRoute.targetS : null };
+  const pauses = allPauses();
+  for (const r of runs) r.pauseNote = pauseOn(pauses, r.local_date)?.kind ?? (afterPause(pauses, r.local_date) ? 'nach' : null);
+  return { pauses, routes, sel, runs, segments: sel ? segmentResults(sel) : [], intervals: sel ? intervalHistory(sel) : [], zones: sel ? zoneHistory(sel) : [], protocol: sel ? protocolHistory(sel) : [], hrMax: hrMax(), goalS: sel && sel === longRouteId() ? GOALS.longRoute.targetS : null };
 }
 
 export const actions = {
