@@ -1,15 +1,17 @@
-<script>
+<script lang="ts">
   import '../app.css';
   import { page } from '$app/state';
-  let { children } = $props();
-  const nav = [
+  import type { LayoutProps } from './$types';
+
+  let { children }: LayoutProps = $props();
+  const nav: [string, string][] = [
     ['/', 'Übersicht'],
     ['/laeufe', 'Läufe'],
     ['/tabata', 'Tabata'],
     ['/plaene', 'Pläne'],
     ['/uebungen', 'Übungen']
   ];
-  const active = (href) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
+  const active = (href: string): boolean => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
 </script>
 
 <svelte:head><title>Training Log</title></svelte:head>

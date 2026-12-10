@@ -1,6 +1,8 @@
-<script>
+<script lang="ts">
   // Icons nach Lucide (ISC-Lizenz): Fussabdrücke für Läufe, Hantel für Kraft/Tabata
-  let { type, size = 15 } = $props();
+  import type { ActivityType } from '$lib/types';
+
+  let { type, size = 15 }: { type: ActivityType; size?: number } = $props();
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

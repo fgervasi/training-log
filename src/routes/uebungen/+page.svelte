@@ -1,6 +1,7 @@
-<script>
+<script lang="ts">
   import { enhance } from '$app/forms';
-  let { data, form } = $props();
+  import type { PageProps } from './$types';
+  let { data, form }: PageProps = $props();
   const mapped = $derived(data.rows.filter((r) => r.notion_page_id || r.label).length);
   const open = $derived(data.rows.filter((r) => (r.notion_page_id || r.label) && r.checked === 0).length);
   const inPlans = $derived(data.notion.filter((n) => n.planned));

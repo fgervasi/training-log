@@ -1,27 +1,34 @@
-<script>
+<script lang="ts">
   import Plot from '$lib/components/Plot.svelte';
-  import { fmtDate, fmtTime, fmtDur, fmtNum } from '$lib/format.js';
-  import { toBlocks, blockSummary } from '$lib/blocks.js';
+  import { fmtDate, fmtTime, fmtDur, fmtNum } from '$lib/format';
+  import { toBlocks, blockSummary } from '$lib/blocks';
   import Verdict from '$lib/components/Verdict.svelte';
   import Info from '$lib/components/Info.svelte';
-  let { data } = $props();
-  const L = (e) => data.labels[e]?.label ?? e;
-  const work = $derived(data.sets.filter((s) => s.round > 0));
+  import type { Block } from '$lib/blocks';
+  import type { PageData, PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+
+  type SetRow = PageData['sets'][number];
+  type WorkSet = SetRow & { round: number };
+  type SetBlock = Block<SetRow>;
+  const L = (e: string): string => data.labels[e]?.label ?? e;
+  const work = $derived(data.sets.filter((s): s is WorkSet => s.round != null && s.round > 0));
   const firstWork = $derived(work[0]?.idx ?? Infinity);
   const lastWork = $derived(work.at(-1)?.idx ?? -1);
   const warm = $derived(data.sets.filter((s) => s.round === 0 && s.idx < firstWork));
   const cool = $derived(data.sets.filter((s) => s.round === 0 && s.idx > lastWork));
   const blocks = $derived(toBlocks(data.sets));
   const prevBlocks = $derived(toBlocks(data.prevSets));
-  const cell = (round, pos) => round.sets.find((s) => s.pos === pos);
-  const repsAt = (block, pos) => block.rounds.map((r) => cell(r, pos)?.reps_ok).filter((v) => v != null);
-  const mean = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
-  const prevAvg = (block, pos) => { const pb = prevBlocks.find((x) => x.sig === block.sig); return pb ? mean(repsAt(pb, pos)) : null; };
+  const cell = (round: SetBlock['rounds'][number], pos: number): SetRow | undefined => round.sets.find((s) => s.pos === pos);
+  const repsAt = (block: SetBlock, pos: number): number[] => block.rounds.map((r) => cell(r, pos)?.reps_ok).filter((v): v is number => v != null);
+  const mean = (v: number[]): number | null => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+  const prevAvg = (block: SetBlock, pos: number): number | null => { const pb = prevBlocks.find((x) => x.sig === block.sig); return pb ? mean(repsAt(pb, pos)) : null; };
   const maxReps = $derived(Math.max(1, ...work.map((s) => s.reps_ok ?? 0)));
-  const workHr = $derived(mean(work.map((s) => s.avg_hr).filter(Boolean)));
-  const lateHr = $derived(mean(work.filter((s) => s.round >= Math.max(...work.map((x) => x.round)) - 1).map((s) => s.avg_hr).filter(Boolean)));
+  const workHr = $derived(mean(work.map((s) => s.avg_hr).filter((v): v is number => !!v)));
+  const lateHr = $derived(mean(work.filter((s) => s.round >= Math.max(...work.map((x) => x.round)) - 1).map((s) => s.avg_hr).filter((v): v is number => !!v)));
   const hm = $derived(data.hrMax?.value);
-  const hrData = $derived(data.sets.filter((s) => s.avg_hr).map((s) => ({ ...s, t: new Date(s.start_time), label: L(s.exercise) })));
+  const hrData = $derived(data.sets.filter((s) => s.avg_hr).map((s) => ({ ...s, t: new Date(s.start_time ?? 0), label: L(s.exercise) })));
 </script>
 
 <main class="page">
@@ -97,7 +104,7 @@
   </section>
 
   <section class="panel">
-    <h2>Puls in den Arbeitsintervallen Ø {fmtNum(workHr)} bpm{hm ? ` (${Math.round((workHr / hm) * 100)} % HFmax)` : ''}{lateHr && hm ? `, in den letzten Runden ${Math.round((lateHr / hm) * 100)} %` : ''} <Info><p>Jeder Punkt ein Intervall (orange: Arbeit, grau: Aufwärmen und Ausklang). Der senkrechte Strich reicht bis zum Maximalpuls im Intervall.</p><p>Bei einem 20/10-Zirkel steigt der Puls von Runde zu Runde. In den letzten Runden liegt er typischerweise bei 80–90 % der HFmax (gestrichelt: 80 %). Bleibt er deutlich darunter, war die Einheit eher locker. Bei Kraftübungen ist das aber weniger wichtig als die Wiederholungen.</p></Info></h2>
+    <h2>Puls in den Arbeitsintervallen Ø {fmtNum(workHr)} bpm{workHr && hm ? ` (${Math.round((workHr / hm) * 100)} % HFmax)` : ''}{lateHr && hm ? `, in den letzten Runden ${Math.round((lateHr / hm) * 100)} %` : ''} <Info><p>Jeder Punkt ein Intervall (orange: Arbeit, grau: Aufwärmen und Ausklang). Der senkrechte Strich reicht bis zum Maximalpuls im Intervall.</p><p>Bei einem 20/10-Zirkel steigt der Puls von Runde zu Runde. In den letzten Runden liegt er typischerweise bei 80–90 % der HFmax (gestrichelt: 80 %). Bleibt er deutlich darunter, war die Einheit eher locker. Bei Kraftübungen ist das aber weniger wichtig als die Wiederholungen.</p></Info></h2>
     <Plot height={220} make={(w, P) => ({
       x: { type: 'utc', label: null, tickFormat: (d) => d.toLocaleTimeString('de-CH', { timeZone: 'Europe/Zurich', hour: '2-digit', minute: '2-digit' }) },
       y: { label: 'bpm', grid: true, zero: false },

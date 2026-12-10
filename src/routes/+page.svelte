@@ -1,23 +1,29 @@
-<script>
+<script lang="ts">
   import ActivityIcon from '$lib/components/ActivityIcon.svelte';
   import Verdict from '$lib/components/Verdict.svelte';
   import PauseIcon from '$lib/components/PauseIcon.svelte';
-  import { PAUSE_KINDS } from '$lib/pause-kinds.js';
+  import { PAUSE_KINDS } from '$lib/pause-kinds';
   import { enhance } from '$app/forms';
-  import { fmtDate, fmtTime, fmtDur, fmtKm, fmtNum } from '$lib/format.js';
+  import { fmtDate, fmtTime, fmtDur, fmtKm, fmtNum } from '$lib/format';
   import { onMount } from 'svelte';
   import { invalidateAll } from '$app/navigation';
-  let { data, form } = $props();
+  import type { PauseKind, PauseRow } from '$lib/types';
+  import type { SyncResult } from '$lib/server/sync';
+  import type { PageData, PageProps } from './$types';
+
+  let { data, form }: PageProps = $props();
+
+  type CalendarActivity = PageData['weeks'][number]['days'][number]['acts'][number];
 
   // Pause eintragen
   let pauseOpen = $state(false);
-  let pKind = $state('krank'), pStart = $state(''), pEnd = $state(''), pNote = $state('');
-  function openPause(date) {
+  let pKind = $state<PauseKind>('krank'), pStart = $state(''), pEnd = $state(''), pNote = $state('');
+  function openPause(date?: string) {
     pStart = date ?? data.today; pEnd = pStart; pNote = ''; pauseOpen = true;
   }
-  const fmtShort = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  const pauseRange = (p) => (p.start_date === p.end_date ? fmtShort(p.start_date) : `${fmtShort(p.start_date)} – ${fmtShort(p.end_date)}`);
-  const pauseTip = (p) => `${PAUSE_KINDS[p.kind].label}: ${pauseRange(p)}${p.note ? `\n${p.note}` : ''}`;
+  const fmtShort = (d: string): string => new Date(d + 'T12:00:00Z').toLocaleDateString('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const pauseRange = (p: Pick<PauseRow, 'start_date' | 'end_date'>): string => (p.start_date === p.end_date ? fmtShort(p.start_date) : `${fmtShort(p.start_date)} – ${fmtShort(p.end_date)}`);
+  const pauseTip = (p: PauseRow): string => `${PAUSE_KINDS[p.kind].label}: ${pauseRange(p)}${p.note ? `\n${p.note}` : ''}`;
 
   const AUTO_SYNC_H = 6;   // automatisch synchronisieren, wenn der letzte Sync älter ist
   let syncing = $state(false);
@@ -26,31 +32,31 @@
     if (syncing) return;
     syncing = true; syncMsg = '';
     try {
-      const r = await fetch('/api/sync', { method: 'POST' }).then((x) => x.json());
+      const r: SyncResult = await fetch('/api/sync', { method: 'POST' }).then((x) => x.json());
       const g = r.garmin;
       syncMsg = r.errors.length ? r.errors.join(' · ') : g?.new ? `${g.runs} Läufe und ${g.tabata} Tabata-Einheiten neu` : 'Keine neuen Aktivitäten';
       await invalidateAll();
-    } catch (e) { syncMsg = `Sync fehlgeschlagen: ${e.message}`; }
+    } catch (e) { syncMsg = `Sync fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`; }
     syncing = false;
   }
   onMount(() => {
     const at = data.sync?.at ? new Date(data.sync.at) : null;
-    if (!at || Date.now() - at > AUTO_SYNC_H * 3600e3) sync();
+    if (!at || Date.now() - at.getTime() > AUTO_SYNC_H * 3600e3) sync();
   });
-  const ago = (iso) => {
-    const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  const ago = (iso: string): string => {
+    const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
     return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.round(m / 60)} h` : `am ${fmtDate(iso)}`;
   };
 
   const k = $derived(data.kpis);
   const monthLabel = $derived(new Date(data.month + '-01T12:00:00Z').toLocaleDateString('de-CH', { month: 'long', year: 'numeric', timeZone: 'UTC' }));
   const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-  const href = (a) => (a.type === 'run' ? `/laeufe/${a.id}` : `/tabata/${a.id}`);
-  const title = (a) => (a.type === 'run' ? (a.route ?? 'Lauf').replace(/\s+running\b/i, '') : a.workout ?? 'Tabata');
-  const short = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.round((s % 3600) / 60)).padStart(2, '0')} h` : `${Math.round(s / 60)} min`);
-  const detail = (a) => (a.type === 'run' ? `${fmtNum((a.distance_m || 0) / 1000, 1)} km · ${short(a.duration_s)}` : short(a.duration_s));
-  const full = (a) => (a.type === 'run' ? `${fmtKm(a.distance_m)} km · ${fmtDur(a.duration_s)}` : fmtDur(a.duration_s));
-  const tip = (a) => `${a.type === 'run' ? a.route ?? 'Lauf' : title(a)}\n${fmtDate(a.start_time)}, ${fmtTime(a.start_time)}\n${full(a)}${a.avg_hr ? ` · Ø ${Math.round(a.avg_hr)} bpm` : ''}`;
+  const href = (a: CalendarActivity): string => (a.type === 'run' ? `/laeufe/${a.id}` : `/tabata/${a.id}`);
+  const title = (a: CalendarActivity): string => (a.type === 'run' ? (a.route ?? 'Lauf').replace(/\s+running\b/i, '') : a.workout ?? 'Tabata');
+  const short = (v: number | null): string => { const s = v ?? 0; return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.round((s % 3600) / 60)).padStart(2, '0')} h` : `${Math.round(s / 60)} min`; };
+  const detail = (a: CalendarActivity): string => (a.type === 'run' ? `${fmtNum((a.distance_m || 0) / 1000, 1)} km · ${short(a.duration_s)}` : short(a.duration_s));
+  const full = (a: CalendarActivity): string => (a.type === 'run' ? `${fmtKm(a.distance_m)} km · ${fmtDur(a.duration_s)}` : fmtDur(a.duration_s));
+  const tip = (a: CalendarActivity): string => `${a.type === 'run' ? a.route ?? 'Lauf' : title(a)}\n${fmtDate(a.start_time)}, ${fmtTime(a.start_time)}\n${full(a)}${a.avg_hr ? ` · Ø ${Math.round(a.avg_hr)} bpm` : ''}`;
 </script>
 
 <main class="page">
@@ -156,7 +162,7 @@
                   <span class="date">{Number(d.date.slice(8))}</span>
                   {#if !d.pause}<button type="button" class="addp" onclick={() => openPause(d.date)} aria-label="Pause ab {fmtShort(d.date)} eintragen" title="Pause eintragen">+</button>{/if}
                 </div>
-                {#if d.pauseLabel}<span class="pchip p-{d.pause.kind}"><PauseIcon kind={d.pause.kind} size={12} /> {PAUSE_KINDS[d.pause.kind].label}</span>{/if}
+                {#if d.pauseLabel && d.pause}<span class="pchip p-{d.pause.kind}"><PauseIcon kind={d.pause.kind} size={12} /> {PAUSE_KINDS[d.pause.kind].label}</span>{/if}
                 {#each d.acts as a}
                   <a class="act {a.type}" href={href(a)} title={tip(a) + (a.afterPause ? `\nKurz nach Pause (${PAUSE_KINDS[a.afterPause].plural})` : '')}>
                     <span class="ico"><ActivityIcon type={a.type} /></span>
@@ -170,7 +176,7 @@
                 {#if w.runs}<b>{fmtNum(w.km, 1)} km</b><span>{w.runs} {w.runs === 1 ? 'Lauf' : 'Läufe'}</span>{/if}
                 {#if w.tabata}<span>{w.tabata} Tabata</span>{/if}
               {:else if !Object.keys(w.pauseKinds).length}<span class="muted">–</span>{/if}
-              {#each Object.entries(w.pauseKinds) as [kind, n]}<span class="psum p-{kind}"><PauseIcon {kind} size={11} /> {n} {n === 1 ? 'Tag' : 'Tage'} {PAUSE_KINDS[kind].plural}</span>{/each}
+              {#each Object.entries(w.pauseKinds) as [kind, n]}<span class="psum p-{kind}"><PauseIcon {kind} size={11} /> {n} {n === 1 ? 'Tag' : 'Tage'} {PAUSE_KINDS[kind as PauseKind].plural}</span>{/each}
             </div>
           </div>
         {/each}
@@ -222,7 +228,7 @@
   .ico { flex: none; margin-top: 1px; }
   .act.run .ico { color: var(--accent); } .act.tabata .ico { color: var(--accent-2); }
   .txt { display: grid; min-width: 0; line-height: 1.25; }
-  .name { font-size: 12px; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .name { font-size: 12px; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   .meta { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sum { background: var(--panel); padding: 8px; display: flex; flex-direction: column; justify-content: center; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
   .sumhead { text-align: left; }

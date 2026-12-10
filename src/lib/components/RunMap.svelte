@@ -1,25 +1,44 @@
-<script>
+<script lang="ts" module>
+  export interface Track {
+    id: string | number;
+    color: string;
+    coords: [number, number][];
+  }
+</script>
+
+<script lang="ts">
   // Karte mit swisstopo-Vektorkarten (frei nutzbar, Quelle angeben) und MapLibre.
   import { onMount } from 'svelte';
+  import type { GeoJSONSource, LngLatLike, Map as MapLibreMap, Marker } from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
 
-  /** tracks: [{ id, color, coords: [[lon, lat], ...] }], marker: [lon, lat] | null */
-  let { tracks = [], marker = null, height = 420 } = $props();
+  interface Props {
+    /** Spuren mit Koordinaten [lon, lat] */
+    tracks?: Track[];
+    /** Markierung [lon, lat] */
+    marker?: LngLatLike | null;
+    height?: number;
+  }
+  let { tracks = [], marker = null, height = 420 }: Props = $props();
   const STYLES = {
     hell: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.lightbasemap.vt/style.json',
     karte: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap.vt/style.json'
   };
-  let style = $state('hell');
-  let el = $state();
-  let map, markerObj, maplibre;
+  type StyleKey = keyof typeof STYLES;
+  let style = $state<StyleKey>('hell');
+  let el = $state<HTMLDivElement>();
+  let map: MapLibreMap | undefined;
+  let markerObj: Marker | null = null;
+  let maplibre: typeof import('maplibre-gl') | undefined;
   let ready = $state(false);
 
   function drawTracks() {
     if (!map || !ready) return;
     for (const t of tracks) {
       const src = `track-${t.id}`;
-      const data = { type: 'Feature', geometry: { type: 'LineString', coordinates: t.coords } };
-      if (map.getSource(src)) map.getSource(src).setData(data);
+      const data: GeoJSON.Feature<GeoJSON.LineString> = { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: t.coords } };
+      const existing = map.getSource<GeoJSONSource>(src);
+      if (existing) existing.setData(data);
       else {
         map.addSource(src, { type: 'geojson', data });
         map.addLayer({ id: src + '-casing', type: 'line', source: src, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.8 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
@@ -38,30 +57,40 @@
   }
 
   function fit() {
+    if (!map) return;
     const all = tracks.flatMap((t) => t.coords);
     if (!all.length) return;
-    const b = all.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
+    const b = all.reduce<[number, number, number, number]>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration: 0 });
   }
 
-  onMount(async () => {
-    maplibre = (await import('maplibre-gl')).default;
-    map = new maplibre.Map({ container: el, style: STYLES[style], attributionControl: false });
-    map.addControl(new maplibre.AttributionControl({ compact: true, customAttribution: '© swisstopo' }));
-    map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'top-right');
-    map.on('style.load', () => { ready = true; drawTracks(); });
-    map.once('load', fit);
-    return () => map.remove();
+  onMount(() => {
+    let cancelled = false;
+    (async () => {
+      const lib = (await import('maplibre-gl')).default;
+      if (cancelled || !el) return;
+      maplibre = lib;
+      const m = new lib.Map({ container: el, style: STYLES[style], attributionControl: false });
+      map = m;
+      m.addControl(new lib.AttributionControl({ compact: true, customAttribution: '© swisstopo' }));
+      m.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right');
+      m.on('style.load', () => { ready = true; drawTracks(); });
+      m.once('load', fit);
+    })();
+    return () => { cancelled = true; map?.remove(); };
   });
 
   $effect(() => { tracks; drawTracks(); });
   $effect(() => {
-    if (!map || !maplibre) return;
-    if (!marker) { markerObj?.remove(); markerObj = null; return; }
+    // `marker` und `ready` zuerst lesen: Sonst hängt der Effekt nur von nicht reaktiven Variablen ab
+    // und läuft nach dem Laden der Karte nie wieder.
+    const pos = marker;
+    if (!ready || !map || !maplibre) return;
+    if (!pos) { markerObj?.remove(); markerObj = null; return; }
     if (!markerObj) markerObj = new maplibre.Marker({ color: '#18232b', scale: 0.7 });
-    markerObj.setLngLat(marker).addTo(map);
+    markerObj.setLngLat(pos).addTo(map);
   });
-  function setStyle(s) { style = s; ready = false; map.setStyle(STYLES[s]); }
+  function setStyle(s: StyleKey) { style = s; ready = false; map?.setStyle(STYLES[s]); }
 </script>
 
 <div class="wrap" style:height="{height}px">

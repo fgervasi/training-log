@@ -1,7 +1,13 @@
-<script>
+<script lang="ts">
   // HFmax festlegen; Grundlage für den Vergleich mit dem norwegischen 4×4
   import { enhance } from '$app/forms';
-  let { hrMax, own, form } = $props();
+
+  interface Props {
+    hrMax: number | null | undefined;
+    own: boolean | undefined;
+    form: { hrMaxError?: string } | null | undefined;
+  }
+  let { hrMax, own, form }: Props = $props();
 </script>
 
 <form method="POST" action="?/hrmax" class="row small" use:enhance={() => async ({ update }) => update({ reset: false })}>

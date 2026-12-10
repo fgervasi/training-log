@@ -10,10 +10,13 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "import": "node scripts/import.js",
-    "sync:notion": "node --env-file=.env scripts/sync-notion.js",
-    "sync:garmin": "node --env-file=.env scripts/sync-garmin.js",
-    "start": "node --env-file=.env build"
+    "import": "tsx scripts/import.ts",
+    "sync:notion": "tsx --env-file=.env scripts/sync-notion.ts",
+    "sync:garmin": "tsx --env-file=.env scripts/sync-garmin.ts",
+    "start": "node --env-file=.env build",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "prepare": "svelte-kit sync || echo \"\""
   },
   "dependencies": {
     "@garmin/fitsdk": "^21.221.0",
@@ -28,7 +31,14 @@
     "@sveltejs/adapter-node": "^5.2.12",
     "@sveltejs/kit": "^2.21.0",
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@types/adm-zip": "0.5.7",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/d3": "^7.4.3",
+    "@types/node": "^26.6.11",
     "svelte": "^5.33.0",
+    "svelte-check": "^4.7.9",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
     "vite": "^6.3.5"
   }
 }

@@ -1,7 +1,9 @@
-<script>
+<script lang="ts">
   // Bewertung mit Ampel: Kernaussage, Fakten mit Sollwert, Tipp fürs nächste Mal, Erklärung
-  let { v, compact = false, href = null } = $props();
-  const LABEL = { good: 'Gut', mid: 'Teilweise', bad: 'Handlungsbedarf', unsure: 'Unsicher', info: 'Info' };
+  import type { Status, Verdict } from '$lib/types';
+
+  let { v, compact = false, href = null }: { v: Verdict; compact?: boolean; href?: string | null } = $props();
+  const LABEL: Record<Status, string> = { good: 'Gut', mid: 'Teilweise', bad: 'Handlungsbedarf', unsure: 'Unsicher', info: 'Info' };
 </script>
 
 <svelte:element this={href ? 'a' : 'section'} {href} class="verdict panel {v.status}" class:compact>

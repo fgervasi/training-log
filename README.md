@@ -10,13 +10,13 @@ npm install
 cp .env.example .env        # NOTION_API_KEY eintragen (z. B. derselbe wie in notion-hub)
 ```
 
-Node 20.6 oder neuer. Mit pnpm geht es genauso (`pnpm install`): Die nötige Freigabe für die native SQLite-Datei steht in `pnpm-workspace.yaml` (`allowBuilds`).
+Node 20.6 oder neuer. Der Code ist TypeScript (strict); die CLI-Scripts laufen mit `tsx`, die App mit Vite. Mit pnpm geht es genauso (`pnpm install`): Die nötige Freigabe für die native SQLite-Datei steht in `pnpm-workspace.yaml` (`allowBuilds`).
 
 ## Daten holen
 
 ```bash
 # Garmin: ZIP, Ordner oder einzelne .fit-Dateien. Bereits importierte Dateien werden übersprungen.
-npm run import -- ~/Downloads/<garmin-export>/DI_CONNECT/DI-Connect-Uploaded-Files
+pnpm run import -- ~/Downloads/<garmin-export>/DI_CONNECT/DI-Connect-Uploaded-Files
 
 # Garmin laufend: neue Aktivitäten seit der letzten importierten über die Personal API (GARMIN_API_KEY in .env).
 # --dry-run zeigt nur an, was geladen würde; --since YYYY-MM-DD wählt den Startpunkt.
@@ -49,25 +49,33 @@ Die Übersicht holt neue Aktivitäten aus Garmin und Notion automatisch, wenn de
 | Pläne | Kraftpläne im Vergleich (Fortschritt innerhalb des Plans, erste 3 gegen letzte 3 Einheiten je Übung), Plan gegen Ist: Kraftpläne (Übungen gemacht, Trend, Übungen ausserhalb des Plans) und Laufpläne (Läufe pro Woche, Intervalle, Zielpuls) |
 | Übungen | Garmin-Übung einmal einer Notion-Übung zuordnen oder umbenennen |
 
+## Typen prüfen
+
+```bash
+pnpm check                  # svelte-check mit TypeScript, auch für die Svelte-Komponenten
+```
+
 ## Aufbau
 
 ```
-scripts/import.js            Garmin-Import (CLI)
-scripts/sync-notion.js       Notion-Sync (CLI)
-src/lib/server/db.js         SQLite-Schema (data/training.db)
-src/lib/server/fit.js        FIT lesen (@garmin/fitsdk), Runden/Positionen der Tabata-Sätze
-src/lib/server/routes-detect.js  Läufe per Rasterzellen-Überlappung einer Route zuordnen
-src/lib/server/protocol.js   Vergleich mit dem norwegischen 4×4 (85–95 % HFmax), Plausibilität der Pulsmessung
-src/lib/server/feedback.js   Feedback pro Einheit und Karten der Startseite
-src/lib/server/plan-compare.js  Vergleich der Kraftpläne
-src/lib/trend.js             Trend für Aussage-Titel (letzte 6 gegen die 6 davor)
+scripts/import.ts            Garmin-Import (CLI)
+scripts/sync-garmin.ts       Garmin-Sync über die Personal API (CLI)
+scripts/sync-notion.ts       Notion-Sync (CLI)
+src/lib/types.ts             Gemeinsame Typen: Tabellenzeilen und Bewertungen
+src/lib/server/db.ts         SQLite-Schema (data/training.db)
+src/lib/server/fit.ts        FIT lesen (@garmin/fitsdk), Runden/Positionen der Tabata-Sätze
+src/lib/server/routes-detect.ts  Läufe per Rasterzellen-Überlappung einer Route zuordnen
+src/lib/server/protocol.ts   Vergleich mit dem norwegischen 4×4 (85–95 % HFmax), Plausibilität der Pulsmessung
+src/lib/server/feedback.ts   Feedback pro Einheit und Karten der Startseite
+src/lib/server/plan-compare.ts  Vergleich der Kraftpläne
+src/lib/trend.ts             Trend für Aussage-Titel (letzte 6 gegen die 6 davor)
 src/lib/components/Info.svelte  ⓘ-Erklärung bei Grafiken
-src/lib/server/targets.js    Wochenziele (4×4, langer Lauf, Kraft) für die Regelmässigkeit
-src/lib/server/notion.js     Notion-Datenbanken generisch laden (Feldnamen aus dem Schema)
-src/lib/server/notion-links.js   Relationen auflösen, Trainingsplan per Datum finden
+src/lib/server/targets.ts    Wochenziele (4×4, langer Lauf, Kraft) für die Regelmässigkeit
+src/lib/server/notion.ts     Notion-Datenbanken generisch laden (Feldnamen aus dem Schema)
+src/lib/server/notion-links.ts   Relationen auflösen, Trainingsplan per Datum finden
 src/routes/                  SvelteKit-Seiten
 ```
 
 Neu aufbauen: `data/training.db` löschen und erneut importieren. Die Rohdateien liegen unter `data/raw/`.
 
-Zählfehler: Mehr als 2 Wiederholungen pro Sekunde, mehr als das Doppelte des Üblichen oder weniger als 40 % davon gelten als Zählfehler. Übungen, bei denen die Uhr oft falsch zählt, sind als «unzuverlässig» markiert und fliessen nicht in Vergleiche und Ampeln ein (`src/lib/server/queries.js`).
+Zählfehler: Mehr als 2 Wiederholungen pro Sekunde, mehr als das Doppelte des Üblichen oder weniger als 40 % davon gelten als Zählfehler. Übungen, bei denen die Uhr oft falsch zählt, sind als «unzuverlässig» markiert und fliessen nicht in Vergleiche und Ampeln ein (`src/lib/server/queries.ts`).

@@ -1,15 +1,18 @@
-<script>
+<script lang="ts">
   import Plot from '$lib/components/Plot.svelte';
-  import { fmtDate, fmtTime, fmtDur, fmtKm, fmtPace, fmtNum, fmtDelta, paceMin } from '$lib/format.js';
+  import { fmtDate, fmtTime, fmtDur, fmtKm, fmtPace, fmtNum, fmtDelta, paceMin } from '$lib/format';
   import HrMaxForm from '$lib/components/HrMaxForm.svelte';
   import Info from '$lib/components/Info.svelte';
-  import { trend } from '$lib/trend.js';
-  let { data, form } = $props();
+  import { trend } from '$lib/trend';
+  import type * as PlotLib from '@observablehq/plot';
+  import type { PageProps } from './$types';
+
+  let { data, form }: PageProps = $props();
   const route = $derived(data.routes.find((r) => r.id === data.sel));
   // Pausen (krank, Ferien …) als graue Bänder in den Zeitverläufen, auf den Datenbereich beschnitten
-  const pb = (P) => {
+  const pb = (P: typeof PlotLib): PlotLib.Markish[] => {
     if (!data.runs.length || !data.pauses?.length) return [];
-    const lo = data.runs[0].local_date, hi = data.runs.at(-1).local_date;
+    const lo = data.runs[0].local_date, hi = data.runs[data.runs.length - 1].local_date;
     const bands = data.pauses.filter((p) => p.end_date >= lo && p.start_date <= hi).map((p) => {
       const e = new Date((p.end_date > hi ? hi : p.end_date) + 'T23:59:00');
       return { ...p, x1: new Date((p.start_date < lo ? lo : p.start_date) + 'T00:00:00'), x2: e };
@@ -19,39 +22,40 @@
   const runs = $derived(data.runs.map((r) => ({
     ...r,
     date: new Date(r.start_time),
-    min: r.duration_s / 60,
+    min: (r.duration_s ?? 0) / 60,
     pace: paceMin(r.avg_speed),
     // Meter pro Herzschlag: Tempo (m/min) geteilt durch Ø-Puls. Höher = effizienter.
     eff: r.avg_speed && r.avg_hr ? (r.avg_speed * 60) / r.avg_hr : null
   })));
-  const best = $derived(runs.length ? runs.reduce((a, b) => (a.duration_s < b.duration_s ? a : b)) : null);
+  const best = $derived(runs.length ? runs.reduce((a, b) => ((a.duration_s ?? Infinity) < (b.duration_s ?? Infinity) ? a : b)) : null);
   let editing = $state(false);
 
   // Intervalle: Verlauf je Belastungsintervall, Vergleich erste vs. letzte 6 Läufe
   const iv = $derived(data.intervals.map((r) => ({ ...r, date: new Date(r.start_time), pace: paceMin(r.avg_speed), Intervall: `Intervall ${r.n}` })));
   const ivTable = $derived.by(() => {
     const ns = [...new Set(iv.map((r) => r.n))].sort((a, b) => a - b);
-    const avg = (rows, k) => (rows.length ? rows.reduce((s, r) => s + (r[k] ?? 0), 0) / rows.length : null);
+    const avg = (rows: typeof iv, k: 'avg_hr' | 'avg_speed'): number | null => (rows.length ? rows.reduce((s, r) => s + (r[k] ?? 0), 0) / rows.length : null);
     return ns.map((n) => {
       const rows = iv.filter((r) => r.n === n);
       const first = rows.slice(0, 6), last = rows.slice(-6);
       return { n, hr0: avg(first, 'avg_hr'), hr1: avg(last, 'avg_hr'), sp0: avg(first, 'avg_speed'), sp1: avg(last, 'avg_speed') };
     });
   });
-  const zs = $derived(data.zones.map((z) => ({ ...z, date: new Date(z.start_time), share: z.zone.share * 100 })));
+  const zs = $derived(data.zones.map((z) => ({ ...z, date: new Date(z.start_time), share: (z.zone.share ?? 0) * 100 })));
   // Vergleich mit dem norwegischen 4×4: Minuten im Zielbereich pro Einheit
   const pv = $derived(data.protocol.map((p) => ({ ...p, date: new Date(p.start_time), min: p.check.zoneS / 60, flagged: p.check.flags.length > 0,
     Bewertung: p.check.flags.length ? 'Messung unsicher' : p.check.verdict })));
   const pvLast = $derived(pv.slice(-10));
-  const pvCount = (v) => pvLast.filter((p) => p.Bewertung === v).length;
+  const pvCount = (v: string): number => pvLast.filter((p) => p.Bewertung === v).length;
   // Aussage-Titel: letzte 6 Läufe gegen die 6 davor
   const tTime = $derived(trend(runs.map((r) => r.duration_s)));
   const tEff = $derived(trend(runs.map((r) => r.eff)));
-  const timeTitle = $derived(data.goalS && best ? (best.duration_s <= data.goalS ? `Ziel erreicht: Bestzeit ${fmtDur(best.duration_s)}` : `Noch ${fmtDur(best.duration_s - data.goalS)} bis unter ${fmtDur(data.goalS)} (Bestzeit ${fmtDur(best.duration_s)})`)
+  const bestS = $derived(best?.duration_s ?? null);
+  const timeTitle = $derived(data.goalS && bestS != null ? (bestS <= data.goalS ? `Ziel erreicht: Bestzeit ${fmtDur(bestS)}` : `Noch ${fmtDur(bestS - data.goalS)} bis unter ${fmtDur(data.goalS)} (Bestzeit ${fmtDur(bestS)})`)
     : !tTime ? 'Zeit auf dieser Strecke'
     : Math.abs(tTime.delta) < 10 ? `Zeit auf dieser Strecke: gleich wie zuvor (zuletzt ${fmtDur(tTime.last)})`
     : `Zeit auf dieser Strecke: ${fmtDur(Math.abs(tTime.delta))} ${tTime.delta < 0 ? 'schneller' : 'langsamer'} als zuvor`);
-  const effTitle = $derived(!tEff ? 'Ausdauer: Tempo pro Herzschlag'
+  const effTitle = $derived(!tEff || tEff.rel == null ? 'Ausdauer: Tempo pro Herzschlag'
     : Math.abs(tEff.rel) < 0.02 ? 'Ausdauer: unverändert'
     : `Ausdauer: ${tEff.rel > 0 ? 'besser' : 'schwächer'} (${tEff.rel > 0 ? '+' : '−'}${Math.round(Math.abs(tEff.rel) * 100)} % Tempo pro Herzschlag)`);
 
@@ -59,9 +63,10 @@
   const zoneLo = $derived(data.hrMax ? Math.round(data.hrMax.value * 0.85) : null);
   const zoneHi = $derived(data.hrMax ? Math.round(data.hrMax.value * 0.95) : null);
   const ivRuns = $derived.by(() => {
-    const m = new Map();
-    for (const r of iv) { if (!m.has(r.id)) m.set(r.id, { id: r.id, date: r.date, start_time: r.start_time, hr: [], sp: [] }); const x = m.get(r.id); if (r.avg_hr) x.hr.push(r.avg_hr); if (r.avg_speed) x.sp.push(r.avg_speed); }
-    const avg = (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
+    type IvRun = { id: number; date: Date; start_time: string; hr: number[]; sp: number[] };
+    const m = new Map<number, IvRun>();
+    for (const r of iv) { if (!m.has(r.id)) m.set(r.id, { id: r.id, date: r.date, start_time: r.start_time, hr: [], sp: [] }); const x = m.get(r.id)!; if (r.avg_hr) x.hr.push(r.avg_hr); if (r.avg_speed) x.sp.push(r.avg_speed); }
+    const avg = (v: number[]): number | null => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
     return [...m.values()].map((x) => ({ ...x, avg_hr: avg(x.hr), avg_speed: avg(x.sp), pace: paceMin(avg(x.sp)) }));
   });
   // Läufe mit unsicherer Pulsmessung (siehe 4×4-Vergleich) nicht in den Titelwert einrechnen
@@ -73,7 +78,7 @@
     : zoneHi && tIvHr.last > zoneHi ? `Belastungspuls Ø ${Math.round(tIvHr.last)} bpm: über dem Ziel`
     : `Belastungspuls Ø ${Math.round(tIvHr.last)} bpm: im Ziel`);
   const zLast = $derived(zs.length ? zs.slice(-5).reduce((a, z) => a + z.share, 0) / Math.min(5, zs.length) : null);
-  const fmtMin = (m) => (m >= 60 ? fmtDur(m * 60) : `${Math.floor(m)}:${String(Math.round((m % 1) * 60)).padStart(2, '0')}`);
+  const fmtMin = (m: number): string => (m >= 60 ? fmtDur(m * 60) : `${Math.floor(m)}:${String(Math.round((m % 1) * 60)).padStart(2, '0')}`);
 </script>
 
 <main class="page">
@@ -162,7 +167,7 @@
             <tbody>
               {#each ivTable as t}
                 <tr><td>Intervall {t.n}</td><td class="num">{fmtPace(t.sp0)}</td><td class="num">{fmtPace(t.sp1)}</td><td class="num">{fmtNum(t.hr0)}</td><td class="num">{fmtNum(t.hr1)}</td>
-                  <td class="num {t.hr1 < t.hr0 ? 'delta-good' : t.hr1 > t.hr0 ? 'delta-bad' : ''}">{t.hr0 != null ? fmtDelta(t.hr1 - t.hr0, 0, ' bpm') : ''}</td></tr>
+                  <td class="num {t.hr0 != null && t.hr1 != null ? (t.hr1 < t.hr0 ? 'delta-good' : t.hr1 > t.hr0 ? 'delta-bad' : '') : ''}">{t.hr0 != null && t.hr1 != null ? fmtDelta(t.hr1 - t.hr0, 0, ' bpm') : ''}</td></tr>
               {/each}
             </tbody>
           </table></div>
@@ -173,7 +178,7 @@
     {#if pv.length}
       <section class="panel">
         <h2>Vergleich mit dem norwegischen 4×4 <Info><p>Das norwegische 4×4: 4 × 4 Minuten Belastung bei 85–95 % der maximalen Herzfrequenz (HFmax), dazwischen 3 Minuten locker.</p><p>Der Puls braucht 1–2 Minuten zum Ansteigen. Zählt man die letzten 2–3 Minuten jedes Intervalls zusammen, ergibt das mindestens 8 Minuten im Zielbereich. Das ist der Sollwert pro Einheit.</p><p>Orange Balken: Der Puls passte nicht zum Tempo, die Messung ist wohl falsch. Solche Einheiten zählen nicht.</p></Info></h2>
-        <p class="muted small">Minuten pro Einheit mit Puls über 85 % HFmax ({pv.at(-1).check.lo} bpm). Soll: mindestens 8 min (grüne Linie), also etwa die letzten 2–3 min jedes der vier Intervalle. Orange: Puls passt nicht zum Tempo, wahrscheinlich ein Messfehler.</p>
+        <p class="muted small">Minuten pro Einheit mit Puls über 85 % HFmax ({pv[pv.length - 1].check.lo} bpm). Soll: mindestens 8 min (grüne Linie), also etwa die letzten 2–3 min jedes der vier Intervalle. Orange: Puls passt nicht zum Tempo, wahrscheinlich ein Messfehler.</p>
         <p class="small">Letzte {pvLast.length} Einheiten: <b class="delta-good">{pvCount('erreicht')}× erreicht</b> · <b>{pvCount('teilweise')}× teilweise</b> · <b class="delta-bad">{pvCount('zu locker')}× zu locker</b>{pvCount('Messung unsicher') ? ` · ${pvCount('Messung unsicher')}× Messung unsicher` : ''} · Ø Puls Belastung {fmtNum(pvLast.reduce((s, p) => s + (p.check.workHr ?? 0), 0) / pvLast.length)} bpm ({Math.round(pvLast.reduce((s, p) => s + (p.check.workPct ?? 0), 0) / pvLast.length * 100)} % HFmax)</p>
         <Plot height={200} make={(w, P) => ({
           marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: 'Min. über 85 %', grid: true },
@@ -187,7 +192,7 @@
 
     {#if zs.length}
       <section class="panel">
-        <h2>Zuletzt {Math.round(zLast)} % der Zeit im Zielpuls {zLast >= 70 ? '– gut dosiert' : '– Ziel mindestens 70 %'} <Info><p>Anteil der Zeit innerhalb der Pulsvorgabe aus dem Garmin-Workout (zuletzt {data.zones.at(-1).zone.low}–{data.zones.at(-1).zone.high} bpm). Der Wert im Titel ist der Schnitt der letzten 5 Läufe.</p><p>Bei lockeren, langen Läufen gilt: lieber im Bereich bleiben als schneller laufen. Ab 70 % ist der Lauf gut dosiert.</p></Info></h2>
+        <h2>Zuletzt {Math.round(zLast ?? 0)} % der Zeit im Zielpuls {(zLast ?? 0) >= 70 ? '– gut dosiert' : '– Ziel mindestens 70 %'} <Info><p>Anteil der Zeit innerhalb der Pulsvorgabe aus dem Garmin-Workout (zuletzt {data.zones[data.zones.length - 1].zone.low}–{data.zones[data.zones.length - 1].zone.high} bpm). Der Wert im Titel ist der Schnitt der letzten 5 Läufe.</p><p>Bei lockeren, langen Läufen gilt: lieber im Bereich bleiben als schneller laufen. Ab 70 % ist der Lauf gut dosiert.</p></Info></h2>
         <p class="muted small">↑ höher ist besser · gestrichelt: 70 %</p>
         <Plot height={200} make={(w, P) => ({
           marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: '% im Bereich', grid: true, domain: [0, 100] },
@@ -213,7 +218,7 @@
                 <form method="POST" action="?/deleteSegment"><input type="hidden" name="id" value={seg.id} /><button class="btn ghost small-btn" title="Abschnitt löschen">Löschen</button></form>
               </div>
               {#if res.length}
-                <p class="small">Zuletzt <b class="num">{fmtDur(sLast.s)}</b> · Bestzeit <b class="num">{fmtDur(sBest.s)}</b> am {fmtDate(sBest.start_time)} · in {res.length} von {runs.length} Läufen gefunden</p>
+                <p class="small">Zuletzt <b class="num">{fmtDur(sLast?.s)}</b> · Bestzeit <b class="num">{fmtDur(sBest?.s)}</b> am {sBest ? fmtDate(sBest.start_time) : '–'} · in {res.length} von {runs.length} Läufen gefunden</p>
                 <Plot height={180} make={(w, P) => ({
                   marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: 'Zeit', grid: true, tickFormat: (s) => fmtDur(s) },
                   marks: [...pb(P), P.dot(res, { x: 'date', y: 's', fill: 'var(--accent)', r: 2.5 }), P.lineY(res, P.windowY({ k: 7 }, { x: 'date', y: 's', stroke: 'var(--accent)', strokeWidth: 2 })),

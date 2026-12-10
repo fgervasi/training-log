@@ -1,22 +1,23 @@
-<script>
+<script lang="ts">
   import { goto } from '$app/navigation';
   import Plot from '$lib/components/Plot.svelte';
-  import { fmtDate, fmtTime, fmtNum, fmtDelta, fmtDur, fmtKm } from '$lib/format.js';
+  import { fmtDate, fmtTime, fmtNum, fmtDelta, fmtDur, fmtKm } from '$lib/format';
   import Info from '$lib/components/Info.svelte';
-  let { data } = $props();
-  const L = (e) => data.labels?.[e]?.label ?? e;
-  const hasZone = $derived(data.runs?.some((r) => r.zone) ?? false);
-  const has4x4 = $derived(data.runs?.some((r) => r.p4x4) ?? false);
+  import type { PageProps } from './$types';
+  let { data }: PageProps = $props();
+  const L = (e: string): string => data.labels?.[e]?.label ?? e;
+  const hasZone = $derived(data.mode === 'run' && data.runs.some((r) => r.zone));
+  const has4x4 = $derived(data.mode === 'run' && data.runs.some((r) => r.p4x4));
   // Wochen mit 4 und mehr Pausentagen zählen nicht in den Schnitt
-  const activeWeeks = $derived((data.weeks ?? []).filter((w) => w.pd < 4));
+  const activeWeeks = $derived((data.mode === 'run' ? data.weeks : []).filter((w) => w.pd < 4));
   const avgPerWeek = $derived(activeWeeks.length ? activeWeeks.reduce((s, w) => s + w.n, 0) / activeWeeks.length : 0);
-  const share = (n) => (data.total ? n / data.total : 0);
-  const cmp = $derived(data.compare);
-  const pctS = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v * 100))} %`);
-  const cmpTitle = $derived(!cmp?.ranked.length ? 'Kraftpläne im Vergleich'
+  const share = (n: number): number => (data.mode === 'strength' && data.total ? n / data.total : 0);
+  const cmp = $derived(data.mode === 'strength' ? data.compare : null);
+  const pctS = (v: number | null): string => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v * 100))} %`);
+  const cmpTitle = $derived(!cmp?.ranked.length || !cmp.best ? 'Kraftpläne im Vergleich'
     : cmp.ranked.length === 1 ? `Kraftpläne im Vergleich: nur ${cmp.ranked[0].title} hat genug Einheiten`
     : `Am schnellsten vorwärts: ${cmp.best.title} (${pctS(cmp.best.per4w)} Wiederholungen pro 4 Wochen)`);
-  const doneCount = $derived(data.tracked?.filter((e) => e.sessions > 0).length ?? 0);
+  const doneCount = $derived(data.mode === 'strength' ? data.tracked.filter((e) => e.sessions > 0).length : 0);
 </script>
 
 <main class="page">
@@ -30,9 +31,9 @@
     {/if}
   </div>
 
-  {#if !data.sel}
+  {#if data.mode === 'none'}
     <div class="empty">Keine Trainingspläne aus Notion. Starte „Neue Aktivitäten holen“ in der Übersicht oder <code>pnpm run sync:notion</code>.</div>
-  {:else if data.sel.kind === 'run'}
+  {:else if data.mode === 'run'}
     <section class="kpis">
       <div class="kpi"><b>{data.runs.length}</b><span>Läufe mit passendem Garmin-Workout seit {data.sel.range.start}</span></div>
       <div class="kpi"><b>{fmtNum(avgPerWeek, 1)}</b><span>Läufe pro Woche im Schnitt{data.weeks.length > activeWeeks.length ? `, ohne ${data.weeks.length - activeWeeks.length} Pausenwoche(n)` : ''}</span></div>
@@ -58,7 +59,7 @@
               <td>{fmtDate(r.start_time)} <span class="muted small">{fmtTime(r.start_time)}</span></td><td class="small">{r.workout}</td>
               <td class="num">{fmtDur(r.duration_s)}</td><td class="num">{fmtKm(r.distance_m)} km</td><td class="num">{fmtNum(r.avg_hr)}</td>
               <td class="num">{r.intervals > 1 ? r.intervals : ''}</td><td class="num">{r.intervals > 1 ? fmtNum(r.work_hr) : ''}</td>
-              {#if hasZone}<td class="num">{r.zone ? `${Math.round(r.zone.share * 100)} %` : ''}</td>{/if}
+              {#if hasZone}<td class="num">{r.zone ? `${Math.round((r.zone.share ?? 0) * 100)} %` : ''}</td>{/if}
               {#if has4x4}<td class="num {r.p4x4?.flagged ? '' : r.p4x4?.verdict === 'erreicht' ? 'delta-good' : r.p4x4?.verdict === 'zu locker' ? 'delta-bad' : ''}" title={r.p4x4?.flagged ? 'Puls passt nicht zum Tempo, Messung prüfen' : r.p4x4?.verdict}>{r.p4x4 ? `${fmtDur(r.p4x4.zoneS)}${r.p4x4.flagged ? ' ⚠' : ''}` : ''}</td>{/if}
             </tr>
           {/each}
@@ -79,8 +80,8 @@
                 <td class="small">{fmtDate(p.firstDate)} – {fmtDate(p.lastDate)}</td>
                 <td class="num">{p.n}</td>
                 <td class="num">{fmtNum(p.perWeek, 1)}</td>
-                <td class="num">{pctS(p.progress)} <span class="muted small">in {fmtNum((new Date(p.lastDate) - new Date(p.firstDate)) / 6048e5 + 1, 0)} Wo.</span></td>
-                <td class="num {!p.enough ? '' : p.per4w >= 0.03 ? 'delta-good' : p.per4w <= -0.03 ? 'delta-bad' : ''}"><b>{pctS(p.per4w)}</b></td>
+                <td class="num">{pctS(p.progress)} <span class="muted small">in {fmtNum((new Date(p.lastDate).getTime() - new Date(p.firstDate).getTime()) / 6048e5 + 1, 0)} Wo.</span></td>
+                <td class="num {!p.enough || p.per4w == null ? '' : p.per4w >= 0.03 ? 'delta-good' : p.per4w <= -0.03 ? 'delta-bad' : ''}"><b>{pctS(p.per4w)}</b></td>
                 <td class="num"><span class="delta-good">{p.up}</span> / {p.exercises.length - p.up - p.down} / <span class="delta-bad">{p.down}</span></td>
                 <td>{#if !p.enough}<span class="chip warn">wenig Daten</span>{/if}</td>
               </tr>
@@ -133,7 +134,7 @@
               <td><div class="bar"><span style:width="{share(e.sessions) * 100}%"></span></div><span class="small num">{e.sessions} / {data.total}</span></td>
               <td class="num">{e.last ? fmtDate(e.last) : 'nie'}</td>
               <td class="num">{fmtNum(e.avg, 1)}</td>
-              <td class="num {e.trend > 0.3 ? 'delta-good' : e.trend < -0.3 ? 'delta-bad' : ''}">{e.trend != null ? fmtDelta(e.trend, 1) : ''}</td>
+              <td class="num {e.trend == null ? '' : e.trend > 0.3 ? 'delta-good' : e.trend < -0.3 ? 'delta-bad' : ''}">{e.trend != null ? fmtDelta(e.trend, 1) : ''}</td>
             </tr>
           {/each}
         </tbody>

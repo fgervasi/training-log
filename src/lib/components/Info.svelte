@@ -1,6 +1,8 @@
-<script>
+<script lang="ts">
   // Kleines ⓘ mit Erklärung: was der Wert misst, was gut ist, warum
-  let { children, label = 'Erklärung' } = $props();
+  import type { Snippet } from 'svelte';
+
+  let { children, label = 'Erklärung' }: { children: Snippet; label?: string } = $props();
 </script>
 
 <details class="info">

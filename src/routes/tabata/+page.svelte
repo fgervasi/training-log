@@ -1,23 +1,28 @@
-<script>
+<script lang="ts">
   import Plot from '$lib/components/Plot.svelte';
   import { goto } from '$app/navigation';
-  import { fmtDate, fmtDur, fmtNum } from '$lib/format.js';
+  import { fmtDate, fmtDur, fmtNum } from '$lib/format';
   import Info from '$lib/components/Info.svelte';
-  import { trend } from '$lib/trend.js';
-  let { data } = $props();
-  const L = (e) => data.labels[e]?.label ?? e;
+  import { trend } from '$lib/trend';
+  import type { PageData, PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+
+  type SetRow = PageData['sets'][number];
+  interface SessionReps { id: number; date: Date; start_time: string; reps: number[]; rounds: (SetRow & { reps: number })[] }
+  const L = (e: string): string => data.labels[e]?.label ?? e;
 
   // pro Einheit: Ø Wiederholungen pro Intervall der gewählten Übung, erste und letzte Runde
   const perSession = $derived.by(() => {
-    const m = new Map();
+    const m = new Map<number, SessionReps>();
     for (const s of data.sets) {
       if (!m.has(s.activity_id)) m.set(s.activity_id, { id: s.activity_id, date: new Date(s.start_time), start_time: s.start_time, reps: [], rounds: [] });
-      const x = m.get(s.activity_id);
+      const x = m.get(s.activity_id)!;
       if (s.reps_ok != null) { x.reps.push(s.reps_ok); x.rounds.push({ ...s, reps: s.reps_ok }); }
     }
     return [...m.values()].filter((x) => x.reps.length).map((x) => ({
       ...x, avg: x.reps.reduce((a, b) => a + b, 0) / x.reps.length,
-      first: x.rounds[0].reps, last: x.rounds.at(-1).reps, drop: x.rounds.length > 1 ? x.rounds.at(-1).reps - x.rounds[0].reps : null
+      first: x.rounds[0].reps, last: x.rounds[x.rounds.length - 1].reps, drop: x.rounds.length > 1 ? x.rounds[x.rounds.length - 1].reps - x.rounds[0].reps : null
     }));
   });
   const dots = $derived(data.sets.filter((s) => s.reps_ok != null).map((s) => ({ ...s, date: new Date(s.start_time) })));
@@ -25,7 +30,7 @@
   const exInfo = $derived(data.exercises.find((e) => e.exercise === data.ex));
   const unreliable = $derived(data.sets.some((s) => s.unreliable));
   const tReps = $derived(trend(perSession.map((x) => x.avg), 5));
-  const exTitle = $derived(!tReps || unreliable ? `${L(data.ex)}: Wiederholungen pro Intervall`
+  const exTitle = $derived(!tReps || tReps.rel == null || unreliable ? `${L(data.ex)}: Wiederholungen pro Intervall`
     : Math.abs(tReps.rel) < 0.05 ? `${L(data.ex)}: gleich wie zuvor (Ø ${fmtNum(tReps.last, 1)} Wdh.)`
     : `${L(data.ex)}: ${tReps.rel > 0 ? 'mehr' : 'weniger'} Wiederholungen (Ø ${fmtNum(tReps.prev, 1)} → ${fmtNum(tReps.last, 1)})`);
 </script>
