@@ -7,6 +7,7 @@
   const nav: [string, string][] = [
     ['/', 'Übersicht'],
     ['/laeufe', 'Läufe'],
+    ['/strecken', 'Strecken'],
     ['/tabata', 'Tabata'],
     ['/plaene', 'Pläne'],
     ['/uebungen', 'Übungen']

@@ -1,16 +1,11 @@
-// Vergleich eines Intervalllaufs mit den Sollwerten des norwegischen 4×4
-// (4 × 4 min Belastung bei 85–95 % HFmax, 3 min aktive Erholung bei etwa 60–70 % HFmax).
+// Vergleich eines Intervalllaufs mit den Sollwerten des norwegischen 4×4 (Sollwerte in $lib/protocol-rules).
 import { fail, type RequestEvent } from '@sveltejs/kit';
 import type { ActivityRow, HrMax, Lap } from '$lib/types';
+import { PROTOCOL } from '$lib/protocol-rules';
 import { getDb, getMeta, setMeta } from './db';
 import { lapsOf, intervalHistory, type IntervalRow } from './laps';
 
-export const PROTOCOL = {
-  workLow: 0.85, workHigh: 0.95,        // Zielbereich Belastung, Anteil der HFmax
-  recHigh: 0.7,                          // Erholung höchstens so hoch
-  goodS: 8 * 60, partS: 4 * 60,          // Zeit im Zielbereich pro Einheit: ab 8 min erreicht, ab 4 min teilweise
-  tailS: 120                             // letzte 2 min eines Intervalls (der Puls braucht 1–2 min zum Ansteigen)
-};
+export { PROTOCOL, PROTOCOL_TEXT } from '$lib/protocol-rules';
 
 export type Verdict4x4 = 'erreicht' | 'teilweise' | 'zu locker';
 

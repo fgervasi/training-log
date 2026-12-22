@@ -17,9 +17,11 @@
     tracks?: Track[];
     /** Markierung [lon, lat] */
     marker?: LngLatLike | null;
+    /** Koordinaten [lon, lat], auf die die Karte zoomt, sobald sie sich ändern (sonst auf alle Spuren) */
+    focus?: [number, number][] | null;
     height?: number;
   }
-  let { tracks = [], marker = null, height = 420 }: Props = $props();
+  let { tracks = [], marker = null, focus = null, height = 420 }: Props = $props();
   const STYLES = {
     hell: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.lightbasemap.vt/style.json',
     karte: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap.vt/style.json'
@@ -56,12 +58,10 @@
     }
   }
 
-  function fit() {
-    if (!map) return;
-    const all = tracks.flatMap((t) => t.coords);
-    if (!all.length) return;
-    const b = all.reduce<[number, number, number, number]>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
-    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration: 0 });
+  function fit(coords: [number, number][] = focus ?? tracks.flatMap((t) => t.coords), duration = 0) {
+    if (!map || !coords.length) return;
+    const b = coords.reduce<[number, number, number, number]>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration, maxZoom: 16 });
   }
 
   onMount(() => {
@@ -75,12 +75,18 @@
       m.addControl(new lib.AttributionControl({ compact: true, customAttribution: '© swisstopo' }));
       m.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right');
       m.on('style.load', () => { ready = true; drawTracks(); });
-      m.once('load', fit);
+      m.once('load', () => fit());
     })();
     return () => { cancelled = true; map?.remove(); };
   });
 
   $effect(() => { tracks; drawTracks(); });
+  // Bei neuem Fokus hinzoomen; reduzierte Bewegung respektieren
+  $effect(() => {
+    const f = focus;
+    if (!ready || !f?.length) return;
+    fit(f, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 400);
+  });
   $effect(() => {
     // `marker` und `ready` zuerst lesen: Sonst hängt der Effekt nur von nicht reaktiven Variablen ab
     // und läuft nach dem Laden der Karte nie wieder.

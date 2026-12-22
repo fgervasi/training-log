@@ -4,7 +4,7 @@
 import type { ActivityRow, ExerciseLabels, Fact, Lap, PauseRow, Status, StrengthSetRow, Verdict } from '$lib/types';
 import { getDb, type DB } from './db';
 import { lapsOf, zoneTime, type ZoneTime } from './laps';
-import { check4x4, hrMax, routeRefs, type Check4x4, type RouteRefs } from './protocol';
+import { check4x4, hrMax, routeRefs, PROTOCOL, PROTOCOL_TEXT, type Check4x4, type RouteRefs } from './protocol';
 import { exerciseLabels, markReps, repLimits, weekOf, type MarkedSet, type RepSet } from './queries';
 import { fmtDur, fmtPace, fmtNum } from '$lib/format';
 import { WEEKLY, GOALS } from './targets';
@@ -25,6 +25,29 @@ const daysAgo = (n: number): string => { const d = new Date(); d.setUTCDate(d.ge
 const pct = (v: number): string => `${Math.round(v * 100)} %`;
 const signed = (v: number, unit = ''): string => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v))}${unit}`;
 
+/**
+ * Schwellen der Ampeln. Die Sollwerte des 4×4 stehen in PROTOCOL (protocol.ts), die Wochenziele in targets.ts.
+ * Erklärungen dazu im README unter «Bewertungsregeln».
+ */
+export const THRESHOLDS = {
+  // Lockerer/langer Lauf: Anteil der Zeit im Zielpuls
+  zone: { good: 0.7, mid: 0.4, minS: 300 },
+  // Vergleich mit den anderen Läufen derselben Strecke: darunter gilt es als «gleich».
+  // bestFaster: das schnellste Intervall dort nur nennen, wenn es mindestens 2 % schneller war als heute
+  route: { sameS: 15, sameBpm: 2, minRuns: 3, bestFaster: 1.02 },
+  // Tabata gegen das letzte Mal. Aus deinen Daten: Eine Übung schwankt um etwa 9 %, der Schnitt einer Einheit um 3–5 %.
+  tabata: { exerciseUp: 1.1, exerciseDown: 0.9, good: 1.05, bad: 0.95, dropTip: 0.3, dropMinReps: 4, minCommon: 3 },
+  // Karte Intensität: Anteil der Einheiten im Ziel (gut) bzw. mindestens teilweise (mittel)
+  intensity: { good: 0.6, mid: 0.3, runs: 10 },
+  // Karte Regelmässigkeit: Anteil am Wochenziel; ab so vielen Pausentagen zählt eine Woche nicht
+  regularity: { met: 0.9, bad: 0.5, pauseWeekDays: 4 },
+  // Karte Ausdauer: Tempo pro Herzschlag, letzte 4 Wochen gegen die 4 davor
+  endurance: { change: 0.02, minRuns: 3 },
+  // Karte Kraft: Ø Wiederholungen je Übung, letzte 4 Wochen gegen die 4 davor
+  strength: { up: 1.05, down: 0.95, minSets: 3, minExercises: 3 }
+};
+const T = THRESHOLDS;
+
 /** Lauf mit den Feldern, die das Feedback braucht */
 type RunInfo = Pick<ActivityRow, 'id' | 'route_id'> & Partial<Pick<ActivityRow, 'duration_s' | 'avg_hr'>>;
 
@@ -39,15 +62,15 @@ export interface Card extends Verdict {
 export function runFeedback(run: RunInfo, laps: Lap[] = lapsOf(run.id), protocol: Check4x4 | null = null, refs: RouteRefs | null = null): Verdict | null {
   if (protocol) return feedback4x4(protocol, laps, refs);
   const zone = zoneTime(run.id, laps);
-  if (zone && zone.total > 300) return feedbackZone(zone);
+  if (zone && zone.total > T.zone.minS) return feedbackZone(zone);
   return feedbackRoute(run);
 }
 
 function feedback4x4(p: Check4x4, laps: Lap[], refs: RouteRefs | null): Verdict {
   const facts: Fact[] = [
-    { text: `Belastungspuls Ø ${fmtNum(p.workHr)} bpm = ${pct(p.workPct ?? 0)} der HFmax`, ref: 'Ziel 85–95 %', ok: (p.workPct ?? 0) >= 0.85 },
-    { text: `${fmtDur(p.zoneS)} über ${p.lo} bpm`, ref: 'Ziel mindestens 8:00', ok: p.zoneS >= 480 },
-    { text: `Erholung Ø ${fmtNum(p.recHr)} bpm, ${fmtNum(p.gap)} bpm unter der Belastung`, ref: 'Ziel: deutlich tiefer, 20 bpm und mehr', ok: (p.gap ?? 0) >= 20 }
+    { text: `Belastungspuls Ø ${fmtNum(p.workHr)} bpm = ${pct(p.workPct ?? 0)} der HFmax`, ref: `Ziel ${PROTOCOL_TEXT.workRange}`, ok: (p.workPct ?? 0) >= PROTOCOL.workLow },
+    { text: `${fmtDur(p.zoneS)} über ${p.lo} bpm`, ref: `Ziel mindestens ${PROTOCOL_TEXT.goodTime}`, ok: p.zoneS >= PROTOCOL.goodS },
+    { text: `Erholung Ø ${fmtNum(p.recHr)} bpm, ${fmtNum(p.gap)} bpm unter der Belastung`, ref: `Ziel: deutlich tiefer, ${PROTOCOL.recGapBpm} bpm und mehr`, ok: (p.gap ?? 0) >= PROTOCOL.recGapBpm }
   ];
   const why = 'Das 4×4 wirkt über die Zeit nahe am Maximalpuls: Herz und Sauerstoffaufnahme (VO2max) werden nur dort stark gereizt. Läufst du die Belastung locker, ist es ein gewöhnlicher Dauerlauf.';
   const garminTip = laps.some((l) => l.target_hr_low) ? '' : ` Tipp: Trag im Garmin-Workout für die Belastung ${p.lo}–${p.hi} bpm als Zielpuls ein, dann piepst die Uhr, wenn du zu langsam bist.`;
@@ -58,29 +81,29 @@ function feedback4x4(p: Check4x4, laps: Lap[], refs: RouteRefs | null): Verdict 
       tip: 'Die Uhr eng und zwei Finger breit über dem Handgelenkknochen tragen, oder einen Brustgurt verwenden. Diese Einheit zählt nicht als Ziel erreicht.', why };
   }
   if (p.verdict === 'erreicht') {
-    const tooHigh = p.aboveS > 120;
+    const tooHigh = p.aboveS > PROTOCOL.tooHighS;
     return { status: 'good', title: '4×4 im Ziel', headline: `${fmtDur(p.zoneS)} im Zielbereich – so soll es sein`, facts,
       tip: tooHigh ? `Du warst ${fmtDur(p.aboveS)} über ${p.hi} bpm. Beginne die Intervalle etwas ruhiger, damit du alle vier durchziehen kannst.` : 'Weiter so. Wird es leichter, steigt dein Tempo bei gleichem Puls: Das ist der Fortschritt.', why };
   }
   // zu locker / teilweise: die schwächsten Intervalle mit Tempo heute und bestem bisher
-  const weak = p.intervals.filter((i) => (i.tailShare ?? 0) < 0.5);
+  const weak = p.intervals.filter((i) => (i.tailShare ?? 0) < PROTOCOL.tailShareMin);
   const parts = weak.slice(0, 2).map((i) => {
     const best = i.n != null ? refs?.[i.n]?.best : null;
-    return `Intervall ${i.n}: heute ${fmtPace(i.avg_speed)}/km${best && best.speed > (i.avg_speed ?? 0) * 1.02 ? `, dein schnellstes dort ${fmtPace(best.speed)}/km` : ''}`;
+    return `Intervall ${i.n}: heute ${fmtPace(i.avg_speed)}/km${best && best.speed > (i.avg_speed ?? 0) * T.route.bestFaster ? `, dein schnellstes dort ${fmtPace(best.speed)}/km` : ''}`;
   });
-  const tip = `${weak.length === p.intervals.length ? 'In keinem Intervall' : `In ${weak.length} von ${p.intervals.length} Intervallen`} kam der Puls in den letzten 2 Minuten nicht über ${p.lo} bpm. ${parts.join('; ')}${parts.length ? '. ' : ''}Lauf die Belastung so schnell, dass du nur noch in Wortfetzen sprechen kannst. Das ist meist 20–40 s/km schneller als heute.${garminTip}`;
+  const tip = `${weak.length === p.intervals.length ? 'In keinem Intervall' : `In ${weak.length} von ${p.intervals.length} Intervallen`} kam der Puls in den letzten ${PROTOCOL_TEXT.tail} nicht über ${p.lo} bpm. ${parts.join('; ')}${parts.length ? '. ' : ''}Lauf die Belastung so schnell, dass du nur noch in Wortfetzen sprechen kannst. Das ist meist 20–40 s/km schneller als heute.${garminTip}`;
   return { status: p.verdict === 'teilweise' ? 'mid' : 'bad', title: p.verdict === 'teilweise' ? 'Fast im Ziel' : 'Zu locker für ein 4×4',
-    headline: `Nur ${fmtDur(p.zoneS)} im Zielbereich, Soll mindestens 8:00`, facts, tip, why };
+    headline: `Nur ${fmtDur(p.zoneS)} im Zielbereich, Soll mindestens ${PROTOCOL_TEXT.goodTime}`, facts, tip, why };
 }
 
 function feedbackZone(z: ZoneTime): Verdict {
   const share = z.share ?? 0;
-  const status: Status = share >= 0.7 ? 'good' : share >= 0.4 ? 'mid' : 'bad';
+  const status: Status = share >= T.zone.good ? 'good' : share >= T.zone.mid ? 'mid' : 'bad';
   const mostlyAbove = z.above > z.below;
   return {
     status, title: status === 'good' ? 'Im Zielpuls' : 'Oft ausserhalb des Zielpulses',
     headline: `${pct(share)} der Zeit im Zielpuls ${z.low}–${z.high} bpm`,
-    facts: [{ text: `${fmtDur(z.below)} darunter · ${fmtDur(z.above)} darüber`, ref: 'Ziel: mindestens 70 % im Bereich', ok: share >= 0.7 }],
+    facts: [{ text: `${fmtDur(z.below)} darunter · ${fmtDur(z.above)} darüber`, ref: `Ziel: mindestens ${pct(T.zone.good)} im Bereich`, ok: share >= T.zone.good }],
     tip: status === 'good' ? 'Gut dosiert. Lange, lockere Läufe bauen die Grundlage, auf der die harten Intervalle aufbauen.'
       : mostlyAbove ? 'Meist darüber: langsamer laufen. Bergauf ruhig gehen, der Puls zählt, nicht das Tempo.' : 'Meist darunter: etwas zügiger laufen.',
     why: 'Lange Läufe sollen locker sein. Zu schnell gelaufen, ermüden sie, ohne mehr zu bringen, und fehlen dann bei den harten Einheiten.'
@@ -90,11 +113,11 @@ function feedbackZone(z: ZoneTime): Verdict {
 function feedbackRoute(run: RunInfo): Verdict | null {
   if (!run.route_id) return null;
   const others = getDb().prepare<[number, number], Pick<ActivityRow, 'duration_s' | 'avg_hr'>>("SELECT duration_s, avg_hr FROM activity WHERE type = 'run' AND route_id = ? AND id != ?").all(run.route_id, run.id);
-  if (others.length < 3) return null;
+  if (others.length < T.route.minRuns) return null;
   const dur = median(others.map((o) => o.duration_s)) ?? 0, hr = median(others.map((o) => o.avg_hr)) ?? 0;
   const dd = (run.duration_s ?? 0) - dur, dh = (run.avg_hr ?? hr) - hr;
   return { status: 'info', title: 'Vergleich mit deinen anderen Läufen hier',
-    headline: `${Math.abs(dd) < 15 ? 'Gleich schnell wie üblich' : dd < 0 ? `${fmtDur(-dd)} schneller als üblich` : `${fmtDur(dd)} langsamer als üblich`} bei ${Math.abs(dh) < 2 ? 'gleichem' : dh < 0 ? `${Math.round(-dh)} bpm tieferem` : `${Math.round(dh)} bpm höherem`} Puls`,
+    headline: `${Math.abs(dd) < T.route.sameS ? 'Gleich schnell wie üblich' : dd < 0 ? `${fmtDur(-dd)} schneller als üblich` : `${fmtDur(dd)} langsamer als üblich`} bei ${Math.abs(dh) < T.route.sameBpm ? 'gleichem' : dh < 0 ? `${Math.round(-dh)} bpm tieferem` : `${Math.round(dh)} bpm höherem`} Puls`,
     facts: [{ text: `Üblich auf dieser Strecke: ${fmtDur(dur)} bei Ø ${fmtNum(hr)} bpm (Median aus ${others.length} Läufen)` }],
     tip: null, why: 'Schneller bei gleichem oder tieferem Puls heisst: Die Ausdauer wird besser.' };
 }
@@ -132,31 +155,29 @@ export function tabataFeedback(sets: TabataSet[], prior: PriorSet[] | null, labe
   for (const e of Object.keys(lastAct)) prev[e] = perExercise((prior ?? []).filter((s) => s.activity_id === lastAct[e] && s.exercise === e))[e];
   const why = 'Beim Körpergewicht-Zirkel zeigt sich Fortschritt an mehr sauberen Wiederholungen pro 20-Sekunden-Intervall. Und daran, dass du bis zur letzten Runde durchhältst.';
   // grösster Abfall von der ersten zur letzten Runde
-  const drops = Object.entries(cur).filter(([, c]) => c.first >= 4 && c.last != null).map(([e, c]) => ({ e, ...c, drop: 1 - c.last / c.first })).sort((a, b) => b.drop - a.drop);
-  const dropTip = drops.length && drops[0].drop > 0.3 ? `Bei ${L(drops[0].e)} fällst du von ${fmtNum(drops[0].first)} auf ${fmtNum(drops[0].last)} Wiederholungen ab. Starte dort etwas ruhiger, dafür gleichmässig über alle Runden.` : null;
+  const drops = Object.entries(cur).filter(([, c]) => c.first >= T.tabata.dropMinReps && c.last != null).map(([e, c]) => ({ e, ...c, drop: 1 - c.last / c.first })).sort((a, b) => b.drop - a.drop);
+  const dropTip = drops.length && drops[0].drop > T.tabata.dropTip ? `Bei ${L(drops[0].e)} fällst du von ${fmtNum(drops[0].first)} auf ${fmtNum(drops[0].last)} Wiederholungen ab. Starte dort etwas ruhiger, dafür gleichmässig über alle Runden.` : null;
 
   const common = Object.keys(cur).filter((e) => (prev[e]?.avg ?? 0) > 0);
   const skipped = [...new Set(sets.filter((s) => s.round != null && s.round > 0 && s.unreliable).map((s) => s.exercise))];
-  if (common.length < 3) {
+  if (common.length < T.tabata.minCommon) {
     return { status: 'info', title: 'Noch kein Vergleich', headline: 'Die meisten Übungen sind neu. Nächstes Mal gibt es den Vergleich.',
       facts: [], tip: dropTip, why };
   }
   const changes = common.map((e) => ({ e, ratio: cur[e].avg / prev[e]!.avg, d: cur[e].avg - prev[e]!.avg })).sort((a, b) => b.ratio - a.ratio);
   const ratio = mean(changes.map((c) => c.ratio))!;
-  // Schwellen aus deinen Daten: Eine einzelne Übung schwankt von Einheit zu Einheit um etwa 9 %,
-  // der Schnitt über alle Übungen einer Einheit um etwa 3–5 %. Darunter ist es kein echter Unterschied.
-  const up = changes.filter((c) => c.ratio >= 1.1), down = changes.filter((c) => c.ratio <= 0.9);
-  const status: Status = ratio >= 1.05 ? 'good' : ratio > 0.95 ? 'mid' : 'bad';
+  const up = changes.filter((c) => c.ratio >= T.tabata.exerciseUp), down = changes.filter((c) => c.ratio <= T.tabata.exerciseDown);
+  const status: Status = ratio >= T.tabata.good ? 'good' : ratio > T.tabata.bad ? 'mid' : 'bad';
   const fmtC = (c: { e: string; d: number }): string => `${L(c.e)} ${signed(c.d)}`;
   return {
     status, title: status === 'good' ? 'Mehr als letztes Mal' : status === 'mid' ? 'Im Rahmen wie letztes Mal' : 'Weniger als letztes Mal',
     headline: `Im Schnitt ${signed((ratio - 1) * 100, ' %')} Wiederholungen pro Intervall gegenüber dem letzten Mal`,
     facts: [
-      { text: `${up.length} Übungen deutlich besser, ${common.length - up.length - down.length} gleich, ${down.length} deutlich schlechter`, ref: 'je Übung ab ±10 %, verglichen mit der letzten Einheit, in der sie vorkam' },
+      { text: `${up.length} Übungen deutlich besser, ${common.length - up.length - down.length} gleich, ${down.length} deutlich schlechter`, ref: `je Übung ab ±${pct(T.tabata.exerciseUp - 1)}, verglichen mit der letzten Einheit, in der sie vorkam` },
       ...(up.length ? [{ text: `Besser: ${up.slice(0, 3).map(fmtC).join(', ')}`, ok: true }] : []),
       ...(down.length ? [{ text: `Schlechter: ${down.slice(-3).reverse().map(fmtC).join(', ')}`, ok: false }] : []),
       ...(skipped.length ? [{ text: `Nicht verglichen, weil die Uhr sie unzuverlässig zählt: ${skipped.map(L).join(', ')}` }] : []),
-      { text: 'Eine einzelne Einheit sagt wenig: ±5 % sind normale Schwankung (Tagesform, Zählung der Uhr). Aussagekräftig ist der Verlauf über 4–6 Einheiten.' }
+      { text: `Eine einzelne Einheit sagt wenig: ±${pct(T.tabata.good - 1)} sind normale Schwankung (Tagesform, Zählung der Uhr). Aussagekräftig ist der Verlauf über 4–6 Einheiten.` }
     ],
     tip: dropTip ?? (status === 'bad' ? 'Ein schwächerer Tag ist normal. Zählt die Uhr richtig? Erst wenn es mehrere Einheiten so bleibt, lohnt ein Blick auf Schlaf und Erholung.' : 'Weiter so. Steigt eine Übung über mehrere Einheiten nicht mehr, ist es Zeit für eine schwerere Variante.'),
     why
@@ -174,25 +195,25 @@ function cardIntensity(db: DB): Card | null {
   const skip = skipDay(allPauses());
   const all = db.prepare<[], Pick<ActivityRow, 'id' | 'route_id' | 'start_time' | 'local_date' | 'workout'>>("SELECT id, route_id, start_time, local_date, workout FROM activity WHERE type = 'run' ORDER BY start_time DESC LIMIT 60").all()
     .filter((a) => /norweg/i.test(a.workout ?? ''));
-  const skipped = all.slice(0, 10).filter((a) => skip(a.local_date)).length;
-  const runs = all.filter((a) => !skip(a.local_date)).slice(0, 10);
+  const skipped = all.slice(0, T.intensity.runs).filter((a) => skip(a.local_date)).length;
+  const runs = all.filter((a) => !skip(a.local_date)).slice(0, T.intensity.runs);
   if (!runs.length) return null;
   const hm = hrMax(), refs = routeRefs(runs[0].route_id);
   const checks = runs.map((r) => check4x4(r.id, undefined, hm, refs)).filter((c): c is Check4x4 => !!c);
   const clean = checks.filter((c) => !c.flags.length);
   const good = clean.filter((c) => c.verdict === 'erreicht').length, part = clean.filter((c) => c.verdict === 'teilweise').length;
   const workPct = mean(clean.map((c) => c.workPct).filter((v): v is number => !!v));
-  const status: Status = !clean.length ? 'unsure' : good >= clean.length * 0.6 ? 'good' : good + part >= clean.length * 0.3 ? 'mid' : 'bad';
+  const status: Status = !clean.length ? 'unsure' : good >= clean.length * T.intensity.good ? 'good' : good + part >= clean.length * T.intensity.mid ? 'mid' : 'bad';
   return {
     key: 'intensity', status, title: 'Intensität 4×4', href: `/laeufe?route=${runs[0].route_id}`,
     headline: `${good} von ${clean.length} Einheiten im Ziel`,
     facts: [
-      { text: `Belastungspuls Ø ${pct(workPct ?? 0)} der HFmax`, ref: 'Ziel 85–95 %', ok: (workPct ?? 0) >= 0.85 },
+      { text: `Belastungspuls Ø ${pct(workPct ?? 0)} der HFmax`, ref: `Ziel ${PROTOCOL_TEXT.workRange}`, ok: (workPct ?? 0) >= PROTOCOL.workLow },
       ...(checks.length > clean.length ? [{ text: `${checks.length - clean.length} Einheit(en) mit unsicherer Pulsmessung nicht gezählt` }] : []),
       ...(skipped ? [{ text: `${skipped} Einheit(en) während oder kurz nach einer Pause nicht gezählt` }] : [])
     ],
-    tip: status === 'good' ? null : `Belastung schneller laufen: In den letzten 2 Minuten jedes Intervalls sollte der Puls über ${checks[0]?.lo ?? '–'} bpm liegen.`,
-    why: 'Letzte 10 Läufe mit dem Norwegischen Protokoll. Ziel: mindestens 8 min pro Einheit über 85 % HFmax.'
+    tip: status === 'good' ? null : `Belastung schneller laufen: In den letzten ${PROTOCOL_TEXT.tail} jedes Intervalls sollte der Puls über ${checks[0]?.lo ?? '–'} bpm liegen.`,
+    why: `Letzte ${T.intensity.runs} Läufe mit dem Norwegischen Protokoll. Ziel: mindestens ${PROTOCOL.goodS / 60} min pro Einheit über ${pct(PROTOCOL.workLow)} HFmax.`
   };
 }
 
@@ -207,9 +228,9 @@ function cardRegularity(db: DB): Card {
     const a = new Date(from); a.setUTCDate(a.getUTCDate() + 7 * i);
     const b = new Date(a); b.setUTCDate(b.getUTCDate() + 6);
     return { from: iso(a), to: iso(b), pd: pauseDaysIn(pauses, iso(a), iso(b)) };
-  }).filter((w) => w.pd < 4);
+  }).filter((w) => w.pd < T.regularity.pauseWeekDays);
   if (!weeks.length) return { key: 'regularity', status: 'info', title: 'Regelmässigkeit', href: '/', headline: 'Die letzten 4 Wochen waren überwiegend Pause',
-    facts: [], tip: null, why: 'Wochen mit 4 oder mehr Pausentagen (krank, verletzt, Ferien) zählen nicht.' };
+    facts: [], tip: null, why: `Wochen mit ${T.regularity.pauseWeekDays} oder mehr Pausentagen (krank, verletzt, Ferien) zählen nicht.` };
   const rows = WEEKLY.map((w) => {
     const n = weeks.reduce((s, wk) => s + acts.filter((a) => a.local_date >= wk.from && a.local_date <= wk.to && w.match(a)).length, 0);
     const tgt = weeks.reduce((s, wk) => s + w.target * (7 - wk.pd) / 7, 0);
@@ -217,12 +238,12 @@ function cardRegularity(db: DB): Card {
     return { ...w, avg, share: tgt ? n / tgt : 1 };
   });
   const pausedWeeks = 4 - weeks.length;
-  const met = rows.filter((r) => r.share >= 0.9).length;
-  const status: Status = met === rows.length ? 'good' : rows.some((r) => r.share < 0.5) ? 'bad' : 'mid';
+  const met = rows.filter((r) => r.share >= T.regularity.met).length;
+  const status: Status = met === rows.length ? 'good' : rows.some((r) => r.share < T.regularity.bad) ? 'bad' : 'mid';
   return {
     key: 'regularity', status, title: 'Regelmässigkeit', href: '/',
     headline: `${met} von ${rows.length} Wochenzielen erfüllt`,
-    facts: rows.map((r) => ({ text: `${r.label}: Ø ${fmtNum(r.avg, 1)} pro Woche`, ref: `Ziel ${r.target}`, ok: r.share >= 0.9 })),
+    facts: rows.map((r) => ({ text: `${r.label}: Ø ${fmtNum(r.avg, 1)} pro Woche`, ref: `Ziel ${r.target}`, ok: r.share >= T.regularity.met })),
     tip: status === 'good' ? null : `Am meisten fehlt: ${rows.sort((a, b) => a.share - b.share)[0].label}.`,
     why: `Schnitt der letzten 4 vollständigen Wochen${pausedWeeks ? `, ohne ${pausedWeeks} Pausenwoche(n)` : ''}. Tage mit eingetragener Pause verkürzen das Ziel anteilig. Fortschritt kommt von regelmässigem Training, nicht von einzelnen harten Einheiten.`
   };
@@ -238,18 +259,18 @@ function cardEndurance(db: DB): Card | null {
     .filter((r) => !skip(r.local_date))
     .filter((r) => !(check4x4(r.id, undefined, hm, refs)?.flags.length));
   const a = runs.filter((r) => r.local_date < daysAgo(28)), b = runs.filter((r) => r.local_date >= daysAgo(28));
-  if (a.length < 3 || b.length < 3) return { key: 'endurance', status: 'unsure', title: 'Ausdauer', href: `/laeufe?route=${route}`, headline: 'Zu wenige Läufe für einen Vergleich', facts: [], tip: null, why: '' };
+  if (a.length < T.endurance.minRuns || b.length < T.endurance.minRuns) return { key: 'endurance', status: 'unsure', title: 'Ausdauer', href: `/laeufe?route=${route}`, headline: 'Zu wenige Läufe für einen Vergleich', facts: [], tip: null, why: '' };
   const sp0 = median(a.map((r) => r.avg_speed))!, sp1 = median(b.map((r) => r.avg_speed))!;
   const hr0 = median(a.map((r) => r.avg_hr))!, hr1 = median(b.map((r) => r.avg_hr))!;
   const eff = (sp1 / hr1) / (sp0 / hr0) - 1;
-  const status: Status = eff >= 0.02 ? 'good' : eff <= -0.02 ? 'bad' : 'mid';
+  const status: Status = eff >= T.endurance.change ? 'good' : eff <= -T.endurance.change ? 'bad' : 'mid';
   const dPace = 1000 / sp1 - 1000 / sp0, dHr = hr1 - hr0;
   return {
     key: 'endurance', status, title: 'Ausdauer', href: `/laeufe?route=${route}`,
     headline: status === 'good' ? 'Wird besser' : status === 'bad' ? 'Etwas schwächer' : 'Unverändert',
     facts: [
       { text: `Tempo ${Math.abs(dPace) < 3 ? 'gleich' : dPace < 0 ? `${Math.round(-dPace)} s/km schneller` : `${Math.round(dPace)} s/km langsamer`}, Puls ${Math.abs(dHr) < 1.5 ? 'gleich' : signed(dHr, ' bpm')}`, ref: 'letzte 4 Wochen gegen die 4 davor' },
-      { text: `Tempo pro Herzschlag ${signed(eff * 100, ' %')}`, ref: 'ab +2 % spürbar besser', ok: eff >= 0.02 }
+      { text: `Tempo pro Herzschlag ${signed(eff * 100, ' %')}`, ref: `ab +${pct(T.endurance.change)} spürbar besser`, ok: eff >= T.endurance.change }
     ],
     tip: status === 'good' ? null : 'Ausdauer wächst vor allem, wenn die harten Intervalle wirklich hart und die lockeren Läufe wirklich locker sind.',
     why: 'Gemessen auf der Strecke des 4×4: Läufst du bei gleichem Puls schneller, ist das Herz-Kreislauf-System leistungsfähiger geworden.'
@@ -265,10 +286,10 @@ function cardStrength(db: DB): Card {
   for (let i = sets.length - 1; i >= 0; i--) if (skip(sets[i].local_date)) sets.splice(i, 1);   // Einheiten während/kurz nach einer Pause nicht vergleichen
   const split = daysAgo(28), by: Record<string, { a: number[]; b: number[] }> = {};
   for (const s of sets) { const e = (by[s.exercise] ??= { a: [], b: [] }); (s.local_date < split ? e.a : e.b).push(s.reps_ok); }
-  const rows = Object.entries(by).filter(([, v]) => v.a.length >= 3 && v.b.length >= 3)
+  const rows = Object.entries(by).filter(([, v]) => v.a.length >= T.strength.minSets && v.b.length >= T.strength.minSets)
     .map(([e, v]) => ({ e, label: labels[e]?.label ?? e, a: mean(v.a)!, b: mean(v.b)! })).map((r) => ({ ...r, ratio: r.b / r.a })).sort((x, y) => y.ratio - x.ratio);
-  if (rows.length < 3) return { key: 'strength', status: 'unsure', title: 'Kraft', href: '/tabata', headline: 'Zu wenige Einheiten für einen Vergleich', facts: [], tip: null, why: '' };
-  const up = rows.filter((r) => r.ratio >= 1.05), down = rows.filter((r) => r.ratio <= 0.95);
+  if (rows.length < T.strength.minExercises) return { key: 'strength', status: 'unsure', title: 'Kraft', href: '/tabata', headline: 'Zu wenige Einheiten für einen Vergleich', facts: [], tip: null, why: '' };
+  const up = rows.filter((r) => r.ratio >= T.strength.up), down = rows.filter((r) => r.ratio <= T.strength.down);
   const status: Status = up.length > down.length && up.length >= rows.length / 3 ? 'good' : down.length > up.length ? 'bad' : 'mid';
   const f = (r: (typeof rows)[number]): string => `${r.label} ${fmtNum(r.a, 1)} → ${fmtNum(r.b, 1)}`;
   return {
@@ -290,6 +311,8 @@ export interface ReviewSession {
   id: number;
   type: ActivityRow['type'];
   local_date: string;
+  /** Art der Einheit gemäss Wochenzielen (WEEKLY[].key), null wenn keine passt */
+  kind: string | null;
   label: string;
   status: Status;
   title: string;
@@ -339,7 +362,7 @@ export function weekReview(): WeekReview | null {
     }
     const kind = WEEKLY.find((w) => w.match(a));
     const after = afterPause(pauses, a.local_date);
-    return { id: a.id, type: a.type, local_date: a.local_date, label: kind?.one ?? (a.type === 'run' ? 'Lauf' : 'Kraft'),
+    return { id: a.id, type: a.type, local_date: a.local_date, kind: kind?.key ?? null, label: kind?.one ?? (a.type === 'run' ? 'Lauf' : 'Kraft'),
       status: v?.status ?? 'info', title: v?.title ?? '', headline: (v?.headline ?? '') + (after ? ` · kurz nach Pause (${PAUSE_KINDS[after.kind].plural})` : ''), afterPause: !!after };
   });
   // Ziele um Pausentage kürzen (anteilig, gerundet)
@@ -349,15 +372,15 @@ export function weekReview(): WeekReview | null {
   const lastCount = count(last, pdLast), nowCount = count(now, pdNow);
 
   // Fokus: das dringendste Thema zuerst
-  const n4 = sessions.filter((s) => s.type === 'run' && /4×4|locker|Ziel|unsicher/i.test(s.title));
+  const n4 = sessions.filter((s) => s.kind === 'n4x4');
   const n4bad = n4.filter((s) => s.status === 'bad' || s.status === 'mid').length;
   const missing = lastCount.filter((c) => c.target > 0 && c.n < c.target).sort((a, b) => a.n / a.target - b.n / b.target);
   const pauseToday = pauseOn(pauses, todayIso), recovering = afterPause(pauses, todayIso);
-  const lo = hm ? Math.round(hm.value * 0.85) : null;
+  const lo = hm ? Math.round(hm.value * PROTOCOL.workLow) : null;
   let focus: string;
   if (pauseToday) focus = pauseToday.kind === 'ferien' ? 'Ferien. Die Wochenziele ruhen für diese Tage.' : `Erhol dich gut. Die Wochenziele ruhen, solange die Pause (${PAUSE_KINDS[pauseToday.kind].plural}) eingetragen ist.`;
   else if (recovering) focus = 'Nach der Pause behutsam einsteigen: zuerst lockere Läufe und leichtere Krafteinheiten, die harten 4×4 erst, wenn du dich wieder ganz fit fühlst. Diese Tage zählen nicht in die Vergleiche.';
-  else if (n4.length && n4bad >= Math.ceil(n4.length / 2)) focus = `Belastung im 4×4 schneller laufen: In den letzten 2 Minuten jedes Intervalls soll der Puls über ${lo} bpm liegen.`;
+  else if (n4.length && n4bad >= Math.ceil(n4.length / 2)) focus = `Belastung im 4×4 schneller laufen: In den letzten ${PROTOCOL_TEXT.tail} jedes Intervalls soll der Puls über ${lo} bpm liegen.`;
   else if (missing.length) focus = `${missing[0].label} einplanen: letzte Woche ${missing[0].n} statt ${missing[0].target}.`;
   else if (sessions.some((s) => s.status === 'unsure')) focus = 'Pulsmessung prüfen: Die Uhr eng tragen oder einen Brustgurt verwenden.';
   else focus = 'So weitermachen. Die Woche war gut.';

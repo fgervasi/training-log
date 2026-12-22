@@ -3,6 +3,7 @@
   import Plot from '$lib/components/Plot.svelte';
   import { fmtDate, fmtTime, fmtNum, fmtDelta, fmtDur, fmtKm } from '$lib/format';
   import Info from '$lib/components/Info.svelte';
+  import { PROTOCOL_TEXT } from '$lib/protocol-rules';
   import type { PageProps } from './$types';
   let { data }: PageProps = $props();
   const L = (e: string): string => data.labels?.[e]?.label ?? e;
@@ -52,7 +53,7 @@
       <h2>Läufe</h2>
       <p class="muted small">Zugeordnet über den Namen des Garmin-Workouts. Intervalle und Verlauf je Intervall findest du auf der Seite der Route.</p>
       <div class="tablewrap"><table>
-        <thead><tr><th>Datum</th><th>Workout</th><th class="num">Dauer</th><th class="num">Distanz</th><th class="num">Ø Puls</th><th class="num">Intervalle</th><th class="num">Ø Puls Belastung</th>{#if hasZone}<th class="num">Im Zielpuls</th>{/if}{#if has4x4}<th class="num" title="Zeit über 85 % HFmax, Soll mindestens 8 min">4×4</th>{/if}</tr></thead>
+        <thead><tr><th>Datum</th><th>Workout</th><th class="num">Dauer</th><th class="num">Distanz</th><th class="num">Ø Puls</th><th class="num">Intervalle</th><th class="num">Ø Puls Belastung</th>{#if hasZone}<th class="num">Im Zielpuls</th>{/if}{#if has4x4}<th class="num" title="Zeit über {PROTOCOL_TEXT.workLow} HFmax, Soll mindestens {PROTOCOL_TEXT.goodMin}">4×4</th>{/if}</tr></thead>
         <tbody>
           {#each data.runs as r}
             <tr class="link" onclick={() => (location.href = `/laeufe/${r.id}`)}>

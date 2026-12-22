@@ -4,7 +4,7 @@ import { getDb } from './db';
 
 const TOL_M = 30;   // so nah muss ein Lauf an Start- und Endpunkt vorbeikommen
 
-interface LatLon {
+export interface LatLon {
   lat: number;
   lon: number;
 }
@@ -22,7 +22,8 @@ export interface SegmentTime {
   max_hr: number | null;
 }
 
-function dist(a: LatLon, b: LatLon): number {
+/** Abstand zweier Punkte in Metern (Haversine) */
+export function dist(a: LatLon, b: LatLon): number {
   const R = 6371000, r = Math.PI / 180;
   const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
@@ -45,8 +46,10 @@ function passes(points: LatLon[], target: LatLon, from = 0): number[] {
   return out;
 }
 
+export type SegmentEnds = Pick<SegmentRow, 'start_lat' | 'start_lon' | 'end_lat' | 'end_lon' | 'start_km' | 'end_km'>;
+
 /** Zeit auf dem Abschnitt oder null, wenn der Lauf ihn nicht (in der richtigen Richtung) enthält */
-export function timeOnSegment(points: SegmentPoint[], seg: SegmentRow): SegmentTime | null {
+export function timeOnSegment(points: SegmentPoint[], seg: SegmentEnds): SegmentTime | null {
   const start = { lat: seg.start_lat, lon: seg.start_lon }, end = { lat: seg.end_lat, lon: seg.end_lon };
   const expected = Math.max(50, ((seg.end_km ?? 0) - (seg.start_km ?? 0)) * 1000);
   for (const s of passes(points, start)) {

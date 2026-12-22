@@ -9,6 +9,7 @@
   import { invalidateAll } from '$app/navigation';
   import type { PauseKind, PauseRow } from '$lib/types';
   import type { SyncResult } from '$lib/server/sync';
+  import type { WeekCount } from '$lib/server/feedback';
   import type { PageData, PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -23,6 +24,9 @@
   }
   const fmtShort = (d: string): string => new Date(d + 'T12:00:00Z').toLocaleDateString('de-CH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const pauseRange = (p: Pick<PauseRow, 'start_date' | 'end_date'>): string => (p.start_date === p.end_date ? fmtShort(p.start_date) : `${fmtShort(p.start_date)} – ${fmtShort(p.end_date)}`);
+  // Wochenzähler: Ziele, die wegen Pausen auf 0 gekürzt sind und nicht trainiert wurden, ausblenden
+  const shown = (list: WeekCount[]): WeekCount[] => list.filter((c) => c.target > 0 || c.n > 0);
+  const countText = (c: WeekCount): string => `${c.label} ${c.n}${c.target > 0 ? ` (Ziel ${c.target})` : ''}`;
   const pauseTip = (p: PauseRow): string => `${PAUSE_KINDS[p.kind].label}: ${pauseRange(p)}${p.note ? `\n${p.note}` : ''}`;
 
   const AUTO_SYNC_H = 6;   // automatisch synchronisieren, wenn der letzte Sync älter ist
@@ -87,9 +91,9 @@
             </a>
           {/each}
         </div>
-        <p class="small">
-          {#each r.lastCount as c, i}{i ? ' · ' : ''}<span class={c.n >= c.target ? 'delta-good' : 'delta-bad'}>{c.label} {c.n}/{c.target}</span>{/each}
-          <span class="muted">{' '}· diese Woche bisher: {r.nowCount.map((c) => `${c.label} ${c.n}/${c.target}`).join(', ')}</span>
+        <p class="small counts">
+          <span><b>Letzte Woche:</b> {#each shown(r.lastCount) as c, i}{i ? ' · ' : ''}<span class={c.n >= c.target ? 'delta-good' : 'delta-bad'}>{c.n >= c.target ? '✓' : '✗'} {countText(c)}</span>{:else}keine Ziele (Pause){/each}</span>
+          <span class="muted"><b>Diese Woche bisher:</b> {shown(r.nowCount).map(countText).join(' · ') || 'keine Ziele (Pause)'}</span>
         </p>
         <p class="focus"><b>Fokus diese Woche:</b> {r.focus}</p>
       </section>
@@ -204,6 +208,7 @@
 
 <style>
   .review { display: grid; gap: 8px; }
+  .counts { display: grid; gap: 2px; }
   .rv-list { display: flex; flex-wrap: wrap; gap: 8px; }
   .rv { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); text-decoration: none; font-size: 13px; --c: var(--muted); }
   .rv:hover { text-decoration: none; background: var(--soft); }

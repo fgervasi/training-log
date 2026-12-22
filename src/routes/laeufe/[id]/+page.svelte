@@ -10,6 +10,7 @@
   import type * as PlotLib from '@observablehq/plot';
   import type { Lap, RunPoint } from '$lib/types';
   import type { Verdict4x4 } from '$lib/server/protocol';
+  import { PROTOCOL, PROTOCOL_TEXT } from '$lib/protocol-rules';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -174,12 +175,12 @@
         <h2>Vergleich mit dem norwegischen 4×4</h2>
         {#if pr.flags.length}<span class="chip warn">{VERDICT[pr.verdict][1]}? Messung unsicher</span>{:else}<span class="{VERDICT[pr.verdict][0]}"><b>{VERDICT[pr.verdict][1]}</b></span>{/if}
       </div>
-      <p class="muted small">Soll: 4 × 4 min Belastung bei 85–95 % HFmax ({pr.lo}–{pr.hi} bpm, im Pulsdiagramm gestrichelt), dazwischen 3 min lockere Erholung unter etwa 70 % ({pr.recHi} bpm). Der Puls braucht 1–2 min zum Ansteigen; entscheidend sind die letzten 2 min jedes Intervalls. Ziel: zusammen mindestens 8 min im Bereich.</p>
+      <p class="muted small">Soll: 4 × 4 min Belastung bei {PROTOCOL_TEXT.workRange} HFmax ({pr.lo}–{pr.hi} bpm, im Pulsdiagramm gestrichelt), dazwischen 3 min lockere Erholung unter etwa {PROTOCOL_TEXT.recHigh} ({pr.recHi} bpm). Der Puls braucht 1–2 min zum Ansteigen; entscheidend sind die letzten {PROTOCOL_TEXT.tail} jedes Intervalls. Ziel: zusammen mindestens {PROTOCOL_TEXT.goodMin} im Bereich.</p>
       <section class="kpis">
-        <div class="kpi"><b>{fmtDur(pr.zoneS)}</b><span>im Zielbereich (Soll ≥ 8:00){pr.aboveS > 30 ? ` · ${fmtDur(pr.aboveS)} darüber` : ''}</span></div>
+        <div class="kpi"><b>{fmtDur(pr.zoneS)}</b><span>im Zielbereich (Soll ≥ {PROTOCOL_TEXT.goodTime}){pr.aboveS > 30 ? ` · ${fmtDur(pr.aboveS)} darüber` : ''}</span></div>
         <div class="kpi"><b>{fmtNum(pr.workHr)}</b><span>Ø Puls Belastung · {pct(pr.workPct)} HFmax</span></div>
         <div class="kpi"><b>{fmtNum(pr.recHr)}</b><span>Ø Puls Erholung</span></div>
-        <div class="kpi"><b class={pr.gap != null && pr.gap < 10 ? 'delta-bad' : ''}>{fmtNum(pr.gap)} bpm</b><span>Unterschied Belastung–Erholung</span></div>
+        <div class="kpi"><b class={pr.gap != null && pr.gap < PROTOCOL.recGapBpm ? 'delta-bad' : ''}>{fmtNum(pr.gap)} bpm</b><span>Unterschied Belastung–Erholung</span></div>
         <div class="kpi"><b>{fmtPace(pr.workSpeed)} / {fmtPace(pr.recSpeed)}</b><span>Pace Belastung / Erholung</span></div>
       </section>
       <div class="tablewrap"><table>
@@ -190,7 +191,7 @@
               <td>Intervall {iv.n}</td>
               <td class="num">{fmtPace(iv.avg_speed)}</td>
               <td class="num">{fmtNum(iv.avg_hr)}</td>
-              <td class="num {(iv.pct ?? 0) >= 0.85 ? 'delta-good' : ''}">{pct(iv.pct)}</td>
+              <td class="num {(iv.pct ?? 0) >= PROTOCOL.workLow ? 'delta-good' : ''}">{pct(iv.pct)}</td>
               <td class="num">{fmtNum(iv.max_hr)}</td>
               <td class="num">{fmtDur(iv.inside + iv.above)}</td>
               <td class="num {iv.tailShare == null ? '' : iv.tailShare >= 0.8 ? 'delta-good' : iv.tailShare < 0.3 ? 'delta-bad' : ''}">{pct(iv.tailShare)}</td>

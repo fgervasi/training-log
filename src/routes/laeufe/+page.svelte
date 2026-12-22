@@ -4,6 +4,7 @@
   import HrMaxForm from '$lib/components/HrMaxForm.svelte';
   import Info from '$lib/components/Info.svelte';
   import { trend } from '$lib/trend';
+  import { PROTOCOL, PROTOCOL_TEXT } from '$lib/protocol-rules';
   import type * as PlotLib from '@observablehq/plot';
   import type { PageProps } from './$types';
 
@@ -60,8 +61,8 @@
     : `Ausdauer: ${tEff.rel > 0 ? 'besser' : 'schwächer'} (${tEff.rel > 0 ? '+' : '−'}${Math.round(Math.abs(tEff.rel) * 100)} % Tempo pro Herzschlag)`);
 
   // Intervalle: ein Wert pro Lauf (Ø aller Belastungsintervalle) statt einer Linie je Intervall
-  const zoneLo = $derived(data.hrMax ? Math.round(data.hrMax.value * 0.85) : null);
-  const zoneHi = $derived(data.hrMax ? Math.round(data.hrMax.value * 0.95) : null);
+  const zoneLo = $derived(data.hrMax ? Math.round(data.hrMax.value * PROTOCOL.workLow) : null);
+  const zoneHi = $derived(data.hrMax ? Math.round(data.hrMax.value * PROTOCOL.workHigh) : null);
   const ivRuns = $derived.by(() => {
     type IvRun = { id: number; date: Date; start_time: string; hr: number[]; sp: number[] };
     const m = new Map<number, IvRun>();
@@ -143,7 +144,7 @@
 
     {#if iv.length}
       <section class="panel">
-        <h2>{ivTitle} <Info><p>Ein Punkt pro Lauf: Ø-Puls über alle Belastungsintervalle. Grünes Band: Zielbereich des 4×4 (85–95 % HFmax{zoneLo ? `, ${zoneLo}–${zoneHi} bpm` : ''}).</p><p>Beim 4×4 soll der Puls in der Belastung im Band liegen. Darunter ist es eher ein Dauerlauf. Der Wert im Titel ist der Median der letzten 6 Läufe, ohne Läufe mit unsicherer Pulsmessung.</p><p>Rechts das Tempo in den Belastungen. Wird es bei gleichem Puls schneller, ist das Fortschritt.</p></Info></h2>
+        <h2>{ivTitle} <Info><p>Ein Punkt pro Lauf: Ø-Puls über alle Belastungsintervalle. Grünes Band: Zielbereich des 4×4 ({PROTOCOL_TEXT.workRange} HFmax{zoneLo ? `, ${zoneLo}–${zoneHi} bpm` : ''}).</p><p>Beim 4×4 soll der Puls in der Belastung im Band liegen. Darunter ist es eher ein Dauerlauf. Der Wert im Titel ist der Median der letzten 6 Läufe, ohne Läufe mit unsicherer Pulsmessung.</p><p>Rechts das Tempo in den Belastungen. Wird es bei gleichem Puls schneller, ist das Fortschritt.</p></Info></h2>
         <p class="muted small">Im grünen Band = richtig dosiert · Linie: Schnitt über 5 Läufe{tIvSp ? ` · Tempo in der Belastung zuletzt ${fmtPace(tIvSp.last)}/km` : ''}</p>
         <div class="grid2">
           <Plot height={240} make={(w, P) => ({
@@ -177,14 +178,14 @@
 
     {#if pv.length}
       <section class="panel">
-        <h2>Vergleich mit dem norwegischen 4×4 <Info><p>Das norwegische 4×4: 4 × 4 Minuten Belastung bei 85–95 % der maximalen Herzfrequenz (HFmax), dazwischen 3 Minuten locker.</p><p>Der Puls braucht 1–2 Minuten zum Ansteigen. Zählt man die letzten 2–3 Minuten jedes Intervalls zusammen, ergibt das mindestens 8 Minuten im Zielbereich. Das ist der Sollwert pro Einheit.</p><p>Orange Balken: Der Puls passte nicht zum Tempo, die Messung ist wohl falsch. Solche Einheiten zählen nicht.</p></Info></h2>
-        <p class="muted small">Minuten pro Einheit mit Puls über 85 % HFmax ({pv[pv.length - 1].check.lo} bpm). Soll: mindestens 8 min (grüne Linie), also etwa die letzten 2–3 min jedes der vier Intervalle. Orange: Puls passt nicht zum Tempo, wahrscheinlich ein Messfehler.</p>
+        <h2>Vergleich mit dem norwegischen 4×4 <Info><p>Das norwegische 4×4: 4 × 4 Minuten Belastung bei {PROTOCOL_TEXT.workRange} der maximalen Herzfrequenz (HFmax), dazwischen 3 Minuten locker.</p><p>Der Puls braucht 1–2 Minuten zum Ansteigen. Zählt man die letzten 2–3 Minuten jedes Intervalls zusammen, ergibt das mindestens {PROTOCOL_TEXT.goodMin} im Zielbereich. Das ist der Sollwert pro Einheit.</p><p>Orange Balken: Der Puls passte nicht zum Tempo, die Messung ist wohl falsch. Solche Einheiten zählen nicht.</p></Info></h2>
+        <p class="muted small">Minuten pro Einheit mit Puls über {PROTOCOL_TEXT.workLow} HFmax ({pv[pv.length - 1].check.lo} bpm). Soll: mindestens {PROTOCOL_TEXT.goodMin} (grüne Linie), also etwa die letzten 2–3 min jedes der vier Intervalle. Orange: Puls passt nicht zum Tempo, wahrscheinlich ein Messfehler.</p>
         <p class="small">Letzte {pvLast.length} Einheiten: <b class="delta-good">{pvCount('erreicht')}× erreicht</b> · <b>{pvCount('teilweise')}× teilweise</b> · <b class="delta-bad">{pvCount('zu locker')}× zu locker</b>{pvCount('Messung unsicher') ? ` · ${pvCount('Messung unsicher')}× Messung unsicher` : ''} · Ø Puls Belastung {fmtNum(pvLast.reduce((s, p) => s + (p.check.workHr ?? 0), 0) / pvLast.length)} bpm ({Math.round(pvLast.reduce((s, p) => s + (p.check.workPct ?? 0), 0) / pvLast.length * 100)} % HFmax)</p>
         <Plot height={200} make={(w, P) => ({
-          marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: 'Min. über 85 %', grid: true },
+          marginLeft: 44, x: { type: 'utc', label: null, ticks: 6 }, y: { label: `Min. über ${PROTOCOL_TEXT.workLow}`, grid: true },
           color: { domain: ['erreicht', 'teilweise', 'zu locker', 'Messung unsicher'], range: ['var(--good)', 'var(--muted)', 'var(--bad)', 'var(--accent-2)'], legend: true },
-          marks: [...pb(P), P.ruleY([8], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(pv, { x: 'date', y: 'min', fill: 'Bewertung', interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
-            P.tip(pv, P.pointerX({ x: 'date', y: 'min', title: (d) => `${fmtDate(d.start_time)}\n${fmtDur(d.check.zoneS)} über 85 % · ${d.check.verdict}\nØ Belastung ${fmtNum(d.check.workHr)} / Erholung ${fmtNum(d.check.recHr)} bpm${d.flagged ? '\nPulsmessung prüfen' : ''}` }))]
+          marks: [...pb(P), P.ruleY([PROTOCOL.goodS / 60], { stroke: 'var(--good)', strokeDasharray: '4 3' }), P.rectY(pv, { x: 'date', y: 'min', fill: 'Bewertung', interval: 'day', insetLeft: 0.5, insetRight: 0.5 }),
+            P.tip(pv, P.pointerX({ x: 'date', y: 'min', title: (d) => `${fmtDate(d.start_time)}\n${fmtDur(d.check.zoneS)} über ${PROTOCOL_TEXT.workLow} · ${d.check.verdict}\nØ Belastung ${fmtNum(d.check.workHr)} / Erholung ${fmtNum(d.check.recHr)} bpm${d.flagged ? '\nPulsmessung prüfen' : ''}` }))]
         })} />
         <HrMaxForm hrMax={data.hrMax?.value} own={data.hrMax?.own} {form} />
       </section>
