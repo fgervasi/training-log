@@ -19,7 +19,8 @@ export const LOOP = {
   stopSpeed: 0.5, stopMinS: 3,                 // Halt: mindestens 3 s langsamer als 0,5 m/s
   stopPenaltyM: 10,                            // ein Halt in einer Belastung wiegt wie 10 m Höhenunterschied
   steepGrade: 0.03,                            // ab 3 % Steigung oder Gefälle einen Hinweis zur Belastung zeigen
-  startMarkM: 300,                             // die ersten 300 m auf der Karte hervorheben, damit die Richtung klar ist
+  runs: 12,                                    // Median über so viele Läufe: Die Höhe eines einzelnen Laufs schwankt stark
+  minGainM: 20,                                // Vorschlag nur, wenn er mindestens so viel weniger Auf und Ab hat; darunter ist es Messrauschen
   fallback: { warm: 1000 / (8 * 60), work: 1000 / (6.5 * 60), rec: 1000 / (8 * 60) }   // Tempi, falls keine 4×4-Runden vorhanden
 };
 
@@ -51,14 +52,14 @@ export interface LoopPlan {
   upDown: number;                // Summe über die vier Belastungen
   stops: number;
   coords: [number, number][];    // eine Runde in Laufrichtung
-  startCoords: [number, number][];   // die ersten Meter, damit die Richtung auf der Karte klar ist
+  runs: number;                  // so viele Läufe stecken in den Höhenwerten
 }
 
 export interface LoopResult {
   home: (LatLon & { runs: number; of: number }) | null;
   paces: Paces;
   today: LoopPlan | null;        // die 4×4-Runde so, wie sie heute gelaufen wird
-  plans: LoopPlan[];             // beste Variante je Runde, flachste zuerst
+  plans: LoopPlan[];             // Varianten, die deutlich flacher sind als heute, flachste zuerst
 }
 
 interface Pt extends LatLon { d: number; alt: number }
@@ -127,7 +128,7 @@ function stretch(t: Track, a: number, b: number): Pick<IntervalOnLoop, 'upDown' 
 }
 
 /** Das 4×4 mit Einlaufen warmS auf n Runden legen; null, wenn das Auslaufen nicht passt */
-function plan(t: Track, laps: number, warmS: number, p: Paces): Omit<LoopPlan, 'key' | 'routeId' | 'routeName' | 'kind' | 'reversed' | 'warmShort'> | null {
+function plan(t: Track, laps: number, warmS: number, p: Paces): Omit<LoopPlan, 'key' | 'routeId' | 'routeName' | 'kind' | 'reversed' | 'warmShort' | 'runs'> | null {
   const totalM = t.len * laps, intervals: IntervalOnLoop[] = [];
   let d = warmS * p.warm;
   for (let n = 1; n <= LOOP.intervals; n++) {
@@ -142,21 +143,35 @@ function plan(t: Track, laps: number, warmS: number, p: Paces): Omit<LoopPlan, '
   return {
     lapM: t.len, laps, warmS, coolS, totalM, totalS, intervals,
     upDown: intervals.reduce((s, i) => s + i.upDown, 0), stops: intervals.reduce((s, i) => s + i.stops, 0),
-    coords: t.pts.map((q) => [q.lon, q.lat]),
-    startCoords: t.pts.filter((q) => q.d <= LOOP.startMarkM).map((q) => [q.lon, q.lat])
+    coords: t.pts.map((q) => [q.lon, q.lat])
   };
+}
+
+type Fitted = NonNullable<ReturnType<typeof plan>> & { runs: number };
+
+/** Wie plan(), aber Auf und Ab, Steigung und Halte als Median über mehrere Läufe derselben Runde (jüngster zuerst) */
+function planOver(tracks: Track[], laps: number, warmS: number, p: Paces): Fitted | null {
+  const latest = plan(tracks[0], laps, warmS, p);
+  if (!latest) return null;
+  const all = [latest, ...tracks.slice(1).map((t) => plan(t, laps, warmS, p)).filter((x) => x != null)];
+  const intervals = latest.intervals.map((iv, i) => {
+    const med = (k: 'upDown' | 'grade' | 'stops') => median(all.map((x) => x.intervals[i][k])) ?? iv[k];
+    return { ...iv, upDown: med('upDown'), grade: med('grade'), stops: med('stops') };
+  });
+  return { ...latest, intervals, runs: all.length, upDown: intervals.reduce((s, x) => s + x.upDown, 0), stops: intervals.reduce((s, x) => s + x.stops, 0) };
 }
 
 const score = (x: { upDown: number; stops: number; warmS: number }) => x.upDown + x.stops * LOOP.stopPenaltyM + Math.abs(x.warmS - LOOP.warm.idealS) / 600;
 
 /** Beste Richtung, Rundenzahl und Einlaufzeit für eine Runde */
-function bestPlan(t: Track, p: Paces): (NonNullable<ReturnType<typeof plan>> & { reversed: boolean; warmShort: boolean }) | null {
-  let best: (NonNullable<ReturnType<typeof plan>> & { reversed: boolean; warmShort: boolean }) | null = null;
+function bestPlan(tracks: Track[], p: Paces): (Fitted & { reversed: boolean; warmShort: boolean }) | null {
+  let best: (Fitted & { reversed: boolean; warmShort: boolean }) | null = null;
+  const back = tracks.map(reverse);
   for (const short of [false, true]) {
-    for (const [reversed, tr] of [[false, t], [true, reverse(t)]] as const)
+    for (const [reversed, list] of [[false, tracks], [true, back]] as const)
       for (let laps = 1; laps <= LOOP.maxLaps; laps++)
         for (let w = short ? LOOP.warm.shortMinS : LOOP.warm.minS; w <= (short ? LOOP.warm.minS - LOOP.warm.stepS : LOOP.warm.maxS); w += LOOP.warm.stepS) {
-          const x = plan(tr, laps, w, p);
+          const x = planOver(list, laps, w, p);
           if (x && (!best || score(x) < score(best))) best = { ...x, reversed, warmShort: short };
         }
     if (best) return best;   // kurzes Einlaufen nur, wenn mit 8–15 min nichts aufgeht
@@ -179,16 +194,18 @@ function homeOf(starts: LatLon[]): LoopResult['home'] {
   return { lat: avg('lat'), lon: avg('lon'), runs: best.length, of: starts.length };
 }
 
-/** Jüngster Lauf einer Runde, der am Start beginnt und endet */
-function homeTrack(routeId: number, home: LatLon): Track | null {
+/** Die jüngsten Läufe einer Runde, die am Start beginnen und enden */
+function homeTracks(routeId: number, home: LatLon): Track[] {
   const runs = getDb().prepare<[number], Pick<ActivityRow, 'id'>>("SELECT id FROM activity WHERE type = 'run' AND route_id = ? ORDER BY start_time DESC").all(routeId);
+  const out: Track[] = [];
   for (const run of runs) {
+    if (out.length >= LOOP.runs) break;
     const full = pointsOf(run.id);
     if (full.length < 20) continue;
     if (dist(full[0], home) > LOOP.homeRadiusM || dist(full[full.length - 1], home) > LOOP.homeRadiusM) continue;
-    return toTrack(full);
+    out.push(toTrack(full));
   }
-  return null;
+  return out;
 }
 
 const pointsOf = (id: number): Raw[] => getDb().prepare<[number], Raw>(
@@ -210,27 +227,25 @@ export function loops4x4(): LoopResult {
   const fourRoute = db.prepare<[], { route_id: number }>("SELECT route_id FROM activity WHERE type = 'run' AND workout LIKE '%orweg%' AND route_id IS NOT NULL GROUP BY route_id ORDER BY COUNT(*) DESC").get()?.route_id;
 
   const plans: LoopPlan[] = [];
-  // je Runde der jüngste Lauf, der am Start beginnt und endet
-  const tracks = routes.map((r) => ({ r, track: home ? homeTrack(r.id, home) : null }))
-    .filter((x): x is { r: typeof x.r; track: Track } => !!x.track);
+  const loops = routes.map((r) => ({ r, tracks: home ? homeTracks(r.id, home) : [] })).filter((x) => x.tracks.length);
   // Länge wie heute: Runden ausserhalb der Toleranz um die 4×4-Runde weglassen
-  const refLen = tracks.find((x) => x.r.id === fourRoute)?.track.len;
+  const refLen = loops.find((x) => x.r.id === fourRoute)?.tracks[0].len;
   let today: LoopPlan | null = null;
-  for (const { r, track } of tracks) {
-    if (refLen && Math.abs(track.len / refLen - 1) > LOOP.lengthTolerance) continue;
-    const kind = kindOf(track), base = { routeId: r.id, routeName: r.name, kind };
-    const best = bestPlan(track, p);
+  for (const { r, tracks } of loops) {
+    if (refLen && Math.abs(tracks[0].len / refLen - 1) > LOOP.lengthTolerance) continue;
+    const base = { routeId: r.id, routeName: r.name, kind: kindOf(tracks[0]) };
+    const best = bestPlan(tracks, p);
     if (best) plans.push({ key: `${r.id}-${best.reversed ? 'r' : 'f'}-${best.laps}-${best.warmS}`, ...base, ...best });
     if (r.id === fourRoute) {
       // so, wie die Runde heute gelaufen wird: kurzes Einlaufen, eine Runde, Richtung wie zuletzt
-      const x = plan(track, 1, LOOP.today.warmS, p);
+      const x = planOver(tracks, 1, LOOP.today.warmS, p);
       if (x) today = { key: 'today', ...base, ...x, reversed: false, warmShort: true };
     }
   }
   plans.sort((a, b) => score(a) - score(b));
-  // ein Vorschlag, der genau dem heutigen Ablauf entspricht, ist keiner
-  const same = (x: LoopPlan) => !!today && x.routeId === today.routeId && x.reversed === today.reversed && x.warmS === today.warmS;
-  const result = { home, paces: p, today, plans: plans.filter((x) => !same(x)) };
+  // nur vorschlagen, was gegenüber heute mehr bringt als das Messrauschen
+  const limit = today ? today.upDown - LOOP.minGainM : Infinity;
+  const result = { home, paces: p, today, plans: plans.filter((x) => x.upDown <= limit) };
   cache = { stamp, result };
   return result;
 }

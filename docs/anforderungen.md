@@ -11,7 +11,7 @@ Ziel: Läufe und Krafttrainings aus Garmin über die Zeit vergleichen können, e
 | Garmin Personal API | Neue Aktivitäten als JSON + FIT, laufend | Token in Garmin Connect prüfen; ob VO2max u. ä. enthalten sind, ist offen |
 | Notion | Tabata-Programme (#14, #15, …) mit ihren Übungen. Zugriff über die bestehende Integration aus `notion-hub` | Wo genau die Übungen pro Tabata stehen, noch klären |
 
-Folgerung: Das Krafttraining ist Tabata mit Körpergewicht. Gewicht spielt keine Rolle. Fortschritt zeigt sich an Wiederholungen pro 20-s-Intervall, am Abfall vom ersten zum achten Intervall und am Puls. Eine Einheit mit ~40 aktiven Sätzen entspricht 5 Blöcken à 8 Intervallen.
+Folgerung: Das Krafttraining ist Tabata mit Körpergewicht. Gewicht zählt nur bei wenigen Hantelübungen und wird in der App eingetragen. Fortschritt zeigt sich an Wiederholungen pro 20-s-Intervall, am Abfall vom ersten zum achten Intervall und am Puls. Eine Einheit mit ~40 aktiven Sätzen entspricht 5 Blöcken à 8 Intervallen.
 
 ## Use Cases
 
@@ -22,20 +22,23 @@ Folgerung: Das Krafttraining ist Tabata mit Körpergewicht. Gewicht spielt keine
 - **L4 Zwei Läufe nebeneinander:** Profil, Pace und Puls entlang der Strecke überlagert.
 - **L5 Routen erkennen:** Läufe automatisch einer Route zuordnen (ohne manuelles Taggen).
 - **L6 Rundläufe fürs 4×4:** Ab dem Startpunkt zu Hause die bekannte Runde (Richtung, Einlaufen, Anzahl Runden) finden, auf der die vier Belastungen am flachsten liegen, und mit dem heutigen Ablauf vergleichen.
+- **L7 Werde ich besser?:** Übersicht mit einer Aussage je Laufart: 4×4 nach dem Tempo in den Belastungen, langer Lauf nach der Zeit auf der Runde. Vergleich als Tendenz über mehrere Läufe und seit Beginn. Details je Laufart, inklusive Zeitverlust je Kilometer und Abstand zum Tempo für 10 km in 1 Stunde.
 
 ### Kraft
-- **K1 Fortschritt pro Übung:** Wiederholungen pro Intervall pro Übung über die Zeit, plus Abfall innerhalb eines Blocks (Intervall 1 vs. 8).
+- **K0 Richtig umgesetzt?:** Alle Intervalle gemacht, Pausen eingehalten, Puls steigt über die Runden (genauer mit Brustgurt).
+- **K1 Fortschritt pro Übung:** Tendenz der Wiederholungen pro Intervall im aktuellen Plan, bei Hantelübungen mit Gewicht. Nicht zählbare Übungen (Vibrationsbrett) gelten als gemacht, ohne Urteil.
 - **K2 Einheit im Detail:** Welche Übungen, wie viele Sätze, Puls pro Übung.
-- **K3 Programm-Vergleich:** Tabata #14 vs. #15: welches Programm, wie oft, wie viele Wiederholungen.
+- **K3 Planvergleich:** Gleiche Übungen direkt, sonst Einsatz und Regelmässigkeit. Muss auch bei anderen Intervallzeiten funktionieren.
 - **K4 Übungs-Mapping:** Notion-Übung ↔ Garmin-Kategorie einmal zuordnen, danach automatisch.
+- **K5 Gewichte:** In der App ab Datum eintragen. Auf Knopfdruck mit Vorschau ins Notion-Feld «Standard weight» des aktuellen Plans übertragen; braucht Schreibrechte der Integration. Nur in Richtung Notion.
 
 ### Allgemein
 - **A1 Import:** Neue Aktivitäten ohne Handarbeit übernehmen (erst Export, später Personal API).
+- **A3 Nach dem Training:** Startseite zeigt zuerst die letzte Einheit mit Vergleich und Tipp, danach Woche, Etappenziel (10 km in 1 Stunde) und Tendenz. Fortschritt wird über mehrere Einheiten beurteilt.
 - **A2 Wochenübersicht:** Umfang pro Woche (Läufe, Kraft), Regelmässigkeit.
 
 ## Nicht-Ziele (vorerst)
 - Kein Mehrbenutzer, kein Login, nur lokal auf dem Mac
-- Kein Gewicht erfassen
 - Keine Daten zurück an Garmin
 - Kein Ersatz für Garmin Connect (Schlaf, Stress, Wellness bleiben dort)
 
@@ -77,6 +80,8 @@ session_program activity_id, tabata_program_id                     -- per Datum 
 ## Umsetzungsstand (v0.1)
 - Umgesetzt: A1 (Import aus Export), A2, L1, L2 (Meter pro Herzschlag), L4, L5, K1, K2, K3 (Programme nach Übungsfolge, Name aus Notion), K4
 - Umgesetzt in v0.2: L3 Abschnittszeiten, Import über die Garmin Personal API (auch per Knopf/automatisch), Plan gegen Ist, Zählfehler-Erkennung, Blockerkennung nach Übungsfolge
+- Umgesetzt: A3 (Startseite «Heute»), Kalender als eigene Seite
+- Umgesetzt: L7 (Übersicht «Laufen» mit den Seiten 4×4 und Langer Lauf). Offen als Idee: flacher Testlauf über 5 km alle 6 bis 8 Wochen
 - Umgesetzt in v0.3: L6 Rundläufe fürs 4×4 (Seite «Strecken»)
 - Erkenntnis aus den Daten: Ab Start sind nur drei Runden bekannt (4,0, 8,5 und 2,3 km), alle hügelig. Auf jeder haben die vier Belastungen zusammen rund 100 m Auf und Ab. Die 4×4-Runde ist zu kurz für 10 min Einlaufen; darum ist das Workout mit 3 min eingestellt. Die Breite (rund 460 m ü. M., 600–750 m Luftlinie vom Start) ist eine Ebene; deine Läufe streifen sie nur am Rand (456–465 m). Eine Runde über die Breite wäre ein Kandidat, ist aber noch nicht gelaufen.
 - Erkenntnis aus den Daten: Die Einheiten sind Zirkel aus 8–9 Übungen à 20/10 s in 5 Runden (nicht 8 Intervalle derselben Übung). Garmin speichert pro Satz Kategorie und Übungsname, z. B. `plank:34` = Mountain Climber.

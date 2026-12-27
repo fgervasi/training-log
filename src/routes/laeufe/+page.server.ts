@@ -1,36 +1,59 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import type { ActivityRow } from '$lib/types';
+import { fmtDur, fmtPace } from '$lib/format';
+import { PAUSE_KINDS } from '$lib/pause-kinds';
 import { getDb } from '$lib/server/db';
-import { segmentResults, deleteSegment } from '$lib/server/segments';
-import { intervalHistory, zoneHistory } from '$lib/server/laps';
+import { sessionVerdicts } from '$lib/server/feedback';
+import { longRuns } from '$lib/server/goal-path';
+import { intervalRouteId, longRouteId, routePage } from '$lib/server/main-routes';
+import { afterPause, allPauses, pauseOn } from '$lib/server/pauses';
+import { intervalRuns } from '$lib/server/protocol';
 import { autoNameRoutes } from '$lib/server/route-names';
-import { protocolHistory, hrMax, hrMaxAction } from '$lib/server/protocol';
-import { longRouteId } from '$lib/server/feedback';
-import { GOALS } from '$lib/server/targets';
-import { allPauses, afterPause, pauseOn } from '$lib/server/pauses';
+import { intervalProgress, longProgress, progressHeadline } from '$lib/server/running';
+import { deleteSegment } from '$lib/server/segments';
+import { GOALS, WEEKLY } from '$lib/server/targets';
 import type { Actions, PageServerLoad } from './$types';
 
-type Run = Pick<ActivityRow, 'id' | 'start_time' | 'local_date' | 'duration_s' | 'distance_m' | 'avg_hr' | 'max_hr' | 'ascent_m' | 'avg_speed'>;
+const LIST = 10;   // so viele Läufe zeigt die Liste, ältere auf Klick
 
 export const load: PageServerLoad = ({ url }) => {
+  // frühere Adressen /laeufe?route=… führen auf die passende Seite
+  const old = Number(url.searchParams.get('route'));
+  if (old) redirect(307, routePage(old));
+
   const db = getDb();
   autoNameRoutes();
-  const routes = db.prepare<[], { id: number; name: string; auto_name: number; n: number; dist: number | null }>(`SELECT r.id, r.name, r.auto_name, COUNT(a.id) AS n, AVG(a.distance_m) AS dist
-    FROM route r JOIN activity a ON a.route_id = r.id GROUP BY r.id ORDER BY n DESC`).all();
-  const sel: number | undefined = Number(url.searchParams.get('route')) || routes[0]?.id;
-  const pauses = allPauses();
-  const runs = db.prepare<[number | null], Run>(`SELECT id, start_time, local_date, duration_s, distance_m, avg_hr, max_hr, ascent_m, avg_speed
-    FROM activity WHERE type = 'run' AND route_id = ? ORDER BY start_time`).all(sel ?? null)
-    .map((r) => ({ ...r, pauseNote: pauseOn(pauses, r.local_date)?.kind ?? (afterPause(pauses, r.local_date) ? 'nach' : null) }));
+  const intervalId = intervalRouteId(db), longId = longRouteId(db), pauses = allPauses();
+  const intervals = intervalId ? intervalRuns(intervalId) : [], longs = longId ? longRuns(longId, db) : [];
+  const interval = intervalProgress(intervals), long = longProgress(longs);
+
+  const total = db.prepare<[], { n: number }>("SELECT COUNT(*) n FROM activity WHERE type = 'run'").get()?.n ?? 0;
+  const all = url.searchParams.has('alle');
+  const verdictOf = sessionVerdicts(), effort = new Map(intervals.map((r) => [r.id, r.effort])), longBy = new Map(longs.map((r) => [r.id, r]));
+  const targetS = GOALS.longRoute.targetS;
+  const runs = db.prepare<[number], ActivityRow>("SELECT * FROM activity WHERE type = 'run' ORDER BY start_time DESC LIMIT ?").all(all ? total : LIST).map((a) => {
+    const v = verdictOf(a), e = effort.get(a.id), l = longBy.get(a.id), diff = (a.duration_s ?? 0) - targetS;
+    const pause = pauseOn(pauses, a.local_date)?.kind;
+    return {
+      id: a.id, start_time: a.start_time, distance_m: a.distance_m,
+      kind: WEEKLY.find((w) => w.match(a))?.one ?? 'Lauf',
+      value: e ? `${fmtPace(e.speed)}/km` : effort.has(a.id) ? '–' : fmtDur(a.duration_s),
+      status: v?.status ?? 'info',
+      note: [l?.comparable ? `${fmtDur(Math.abs(diff))} ${diff < 0 ? 'unter' : 'über'} 1 Stunde` : null, v?.headline].filter(Boolean).join(' · '),
+      pause: pause ? PAUSE_KINDS[pause].label : afterPause(pauses, a.local_date) ? 'nach Pause' : null
+    };
+  });
+
   return {
-    pauses, routes, sel, runs,
-    segments: sel ? segmentResults(sel) : [], intervals: sel ? intervalHistory(sel) : [], zones: sel ? zoneHistory(sel) : [], protocol: sel ? protocolHistory(sel) : [],
-    hrMax: hrMax(), goalS: sel && sel === longRouteId() ? GOALS.longRoute.targetS : null
+    headline: progressHeadline(interval, long), interval, long, pauses, targetS, total, all, runs,
+    intervalPoints: intervals.flatMap((r) => (r.effort ? [{ start_time: r.start_time, local_date: r.local_date, speed: r.effort.speed }] : [])),
+    longPoints: longs.filter((r) => r.comparable).map(({ start_time, local_date, duration_s, ok }) => ({ start_time, local_date, duration_s, ok })),
+    routes: db.prepare<[], { id: number; name: string; auto_name: number; n: number }>('SELECT r.id, r.name, r.auto_name, COUNT(a.id) AS n FROM route r JOIN activity a ON a.route_id = r.id GROUP BY r.id ORDER BY n DESC').all(),
+    segments: db.prepare<[], { id: number; name: string; route: string }>('SELECT s.id, s.name, r.name AS route FROM segment s JOIN route r ON r.id = s.route_id ORDER BY r.id, s.start_km').all()
   };
 };
 
 export const actions: Actions = {
-  hrmax: hrMaxAction,
   rename: async ({ request }) => {
     const f = await request.formData();
     const id = Number(f.get('id')), name = String(f.get('name') || '').trim();

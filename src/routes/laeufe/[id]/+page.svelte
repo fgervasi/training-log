@@ -4,7 +4,6 @@
   import { goto } from '$app/navigation';
   import { fmtDate, fmtTime, fmtDur, fmtKm, fmtPace, fmtNum, fmtDelta } from '$lib/format';
   import { enhance } from '$app/forms';
-  import HrMaxForm from '$lib/components/HrMaxForm.svelte';
   import Verdict from '$lib/components/Verdict.svelte';
   import Info from '$lib/components/Info.svelte';
   import type * as PlotLib from '@observablehq/plot';
@@ -74,7 +73,7 @@
   const d = (k: 'duration_s' | 'avg_hr'): number | null => (data.vs && data.run[k] != null && data.vs[k] != null ? data.run[k]! - data.vs[k]! : null);
   const cls = (v: number | null, lowerIsBetter = true): string => (v == null || v === 0 ? '' : (v < 0) === lowerIsBetter ? 'delta-good' : 'delta-bad');
   const pr = $derived(data.protocol);
-  const VERDICT: Record<Verdict4x4, [string, string]> = { erreicht: ['delta-good', 'Ziel erreicht'], teilweise: ['', 'Ziel teilweise erreicht'], 'zu locker': ['delta-bad', 'Zu locker für ein 4×4'] };
+  const VERDICT: Record<Verdict4x4, [string, string]> = $derived(pr && !pr.hrMaxOwn ? { erreicht: ['delta-good', 'Im Richtbereich'], teilweise: ['', 'Nahe am Richtwert'], 'zu locker': ['', 'Unter dem Richtwert'] } : { erreicht: ['delta-good', 'Ziel erreicht'], teilweise: ['', 'Ziel teilweise erreicht'], 'zu locker': ['delta-bad', 'Zu locker für ein 4×4'] });
   const pct = (v: number | null): string => (v == null ? '–' : `${Math.round(v * 100)} %`);
   const common = (_P: typeof PlotLib) => ({ marginLeft: 48, x: { label: 'km', grid: true }, color: colors });
 </script>
@@ -82,7 +81,7 @@
 <main class="page">
   <div class="row">
     <div>
-      <p class="muted small"><a href="/laeufe?route={data.run.route_id}">← {data.run.route}</a></p>
+      <p class="muted small"><a href={data.routeHref}>← {data.run.route}</a></p>
       <h1>{fmtDate(data.run.start_time)}, {fmtTime(data.run.start_time)}</h1>
     </div>
     <label class="row small">Vergleichen mit
@@ -206,7 +205,7 @@
           <ul>{#each pr.flags as f}<li>{f}</li>{/each}</ul>
         </div>
       {/if}
-      <HrMaxForm hrMax={data.hrMax?.value} own={data.hrMax?.own} {form} />
+      <p class="muted small">HFmax {pr.hrMax} bpm{pr.hrMaxOwn ? '' : ', geschätzt'} · <a href="/einstellungen">In den Einstellungen ändern</a></p>
     </section>
   {/if}
 
@@ -230,7 +229,7 @@
           {/each}
         </tbody>
       </table></div>
-      <p class="muted small">Verlauf über alle Läufe: <a href="/laeufe?route={data.run.route_id}">Routenseite</a></p>
+      <p class="muted small">Verlauf über alle Läufe: <a href={data.routeHref}>Routenseite</a></p>
     </section>
   {/if}
 

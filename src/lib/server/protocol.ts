@@ -1,11 +1,12 @@
 // Vergleich eines Intervalllaufs mit den Sollwerten des norwegischen 4×4 (Sollwerte in $lib/protocol-rules).
 import { fail, type RequestEvent } from '@sveltejs/kit';
 import type { ActivityRow, HrMax, Lap } from '$lib/types';
-import { PROTOCOL } from '$lib/protocol-rules';
+import { PROTOCOL, workEffort, type WorkEffort } from '$lib/protocol-rules';
 import { getDb, getMeta, setMeta } from './db';
 import { lapsOf, intervalHistory, type IntervalRow } from './laps';
+import { allPauses, skipDay } from './pauses';
 
-export { PROTOCOL, PROTOCOL_TEXT } from '$lib/protocol-rules';
+export { PROTOCOL, PROTOCOL_TEXT, workEffort } from '$lib/protocol-rules';
 
 export type Verdict4x4 = 'erreicht' | 'teilweise' | 'zu locker';
 
@@ -137,12 +138,27 @@ export function routeRefs(routeId: number | null | undefined): RouteRefs | null 
   }));
 }
 
-/** Bewertung für alle Intervallläufe einer Route (Verlauf auf der Läufe-Seite) */
-export function protocolHistory(routeId: number) {
-  const hm = hrMax(), refs = routeRefs(routeId);
-  return getDb().prepare<[number], Pick<ActivityRow, 'id' | 'start_time'>>("SELECT id, start_time FROM activity WHERE type = 'run' AND route_id = ? ORDER BY start_time").all(routeId)
-    .map((a) => ({ ...a, check: check4x4(a.id, undefined, hm, refs) }))
-    .filter((a): a is typeof a & { check: Check4x4 } => !!a.check);
+export interface IntervalRun extends Pick<ActivityRow, 'id' | 'start_time' | 'local_date'> {
+  check: Check4x4;
+  effort: WorkEffort | null;
+  work: Pick<Lap, 'n' | 'avg_hr' | 'avg_speed'>[];
+  /** während oder kurz nach einer Pause: zählt nicht in Tendenzen */
+  paused: boolean;
+  /** null, wenn das Workout vor dem Auslaufen beendet wurde */
+  cooldownS: number | null;
+  /** Dauer ohne Auslaufen */
+  trainingS: number;
+}
+
+/** Alle Intervallläufe einer Route, älteste zuerst: Bewertung, Tempo in den Belastungen und Auslaufen */
+export function intervalRuns(routeId: number): IntervalRun[] {
+  const hm = hrMax(), refs = routeRefs(routeId), skip = skipDay(allPauses());
+  return getDb().prepare<[number], Pick<ActivityRow, 'id' | 'start_time' | 'local_date'>>("SELECT id, start_time, local_date FROM activity WHERE type = 'run' AND route_id = ? ORDER BY start_time").all(routeId).flatMap((a) => {
+    const laps = lapsOf(a.id), check = check4x4(a.id, laps, hm, refs), work = laps.filter((l) => l.work);
+    if (!check) return [];
+    const sum = (cool: boolean): number => laps.filter((l) => (l.intensity === 'cooldown') === cool).reduce((s, l) => s + l.duration_s, 0);
+    return [{ ...a, check, effort: workEffort(work), work: work.map(({ n, avg_hr, avg_speed }) => ({ n, avg_hr, avg_speed })), paused: skip(a.local_date), cooldownS: sum(true) || null, trainingS: sum(false) }];
+  });
 }
 
 /** Formular-Aktion zum Speichern der HFmax (wird von mehreren Seiten genutzt) */

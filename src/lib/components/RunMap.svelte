@@ -3,6 +3,15 @@
     id: string | number;
     color: string;
     coords: [number, number][];
+    /** Pixel rechts der Laufrichtung, damit Hin- und Rückweg nebeneinander sichtbar sind */
+    offset?: number;
+  }
+  /** Beschriftung auf der Karte: Nummer oder Pfeil in Laufrichtung (Winkel in Grad ab Norden) */
+  export interface MapLabel {
+    coord: [number, number];
+    text: string;
+    angle: number;
+    kind: 'number' | 'arrow';
   }
 </script>
 
@@ -20,8 +29,9 @@
     /** Koordinaten [lon, lat], auf die die Karte zoomt, sobald sie sich ändern (sonst auf alle Spuren) */
     focus?: [number, number][] | null;
     height?: number;
+    labels?: MapLabel[];
   }
-  let { tracks = [], marker = null, focus = null, height = 420 }: Props = $props();
+  let { labels = [], tracks = [], marker = null, focus = null, height = 420 }: Props = $props();
   const STYLES = {
     hell: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.lightbasemap.vt/style.json',
     karte: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap.vt/style.json'
@@ -43,8 +53,8 @@
       if (existing) existing.setData(data);
       else {
         map.addSource(src, { type: 'geojson', data });
-        map.addLayer({ id: src + '-casing', type: 'line', source: src, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.8 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
-        map.addLayer({ id: src, type: 'line', source: src, paint: { 'line-color': t.color, 'line-width': 4 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
+        map.addLayer({ id: src + '-casing', type: 'line', source: src, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.8, 'line-offset': t.offset ?? 0 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
+        map.addLayer({ id: src, type: 'line', source: src, paint: { 'line-color': t.color, 'line-width': 4, 'line-offset': t.offset ?? 0 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
       }
     }
     // Spuren entfernen, die nicht mehr gebraucht werden
@@ -96,6 +106,20 @@
     if (!markerObj) markerObj = new maplibre.Marker({ color: '#18232b', scale: 0.7 });
     markerObj.setLngLat(pos).addTo(map);
   });
+  // Nummern und Pfeile, leicht nach rechts der Laufrichtung versetzt wie die Linien
+  $effect(() => {
+    const list = labels;
+    if (!ready || !map || !maplibre) return;
+    const lib = maplibre, m = map;
+    const placed = list.map((l) => {
+      const node = document.createElement('div'), inner = document.createElement('span');
+      node.className = `map-label ${l.kind}`; inner.textContent = l.text; node.append(inner);
+      if (l.kind === 'arrow') inner.style.transform = `rotate(${l.angle}deg)`;
+      const rad = (l.angle * Math.PI) / 180, by = 4;
+      return new lib.Marker({ element: node, offset: [Math.cos(rad) * by, Math.sin(rad) * by] }).setLngLat(l.coord).addTo(m);
+    });
+    return () => placed.forEach((x) => x.remove());
+  });
   function setStyle(s: StyleKey) { style = s; ready = false; map?.setStyle(STYLES[s]); }
 </script>
 
@@ -110,6 +134,10 @@
 <style>
   .wrap { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
   .map { position: absolute; inset: 0; }
+  .map :global(.map-label) { pointer-events: none; }
+  .map :global(.map-label span) { display: grid; place-items: center; }
+  .map :global(.map-label.number span) { width: 22px; height: 22px; border-radius: 50%; background: #18232b; color: #fff; font: 700 13px var(--font); border: 2px solid #fff; }
+  .map :global(.map-label.arrow span) { width: 18px; height: 18px; color: #18232b; font-size: 15px; line-height: 1; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
   .switch { position: absolute; left: 10px; top: 10px; }
   .switch button { background: var(--panel); }
   .switch button.on { background: var(--fg); }

@@ -32,6 +32,9 @@ export function afterPause<P extends PauseSpan>(pauses: P[], date: string): P | 
   }) ?? null;
 }
 
+/** Tage, die für Vergleiche nicht zählen: während einer Pause und in den ersten Tagen nach Krankheit/Verletzung */
+export const skipDay = (pauses: PauseRow[]) => (date: string): boolean => !!pauseOn(pauses, date) || !!afterPause(pauses, date);
+
 /** Anzahl Pausentage in [from, to] */
 export function pauseDaysIn(pauses: PauseSpan[], from: string, to: string): number {
   let n = 0;

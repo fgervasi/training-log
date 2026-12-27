@@ -3,8 +3,9 @@ import type { ActivityRow } from '$lib/types';
 import { segmentTimesFor, createSegment } from '$lib/server/segments';
 import { lapsOf, zoneTime } from '$lib/server/laps';
 import { getDb } from '$lib/server/db';
+import { routePage } from '$lib/server/main-routes';
 import { runPoints } from '$lib/server/queries';
-import { check4x4, hrMax, hrMaxAction, routeRefs } from '$lib/server/protocol';
+import { check4x4, hrMax, routeRefs } from '$lib/server/protocol';
 import { runFeedback } from '$lib/server/feedback';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -22,12 +23,11 @@ export const load: PageServerLoad = ({ params, url }) => {
   const vsSegments = vs && run.route_id ? segmentTimesFor(vs.id, run.route_id) : [];
   const laps = lapsOf(run.id);
   const refs = routeRefs(run.route_id), protocol = check4x4(run.id, laps, hrMax(), refs);
-  return { run, points: runPoints(run.id), others, vs, vsPoints: vs ? runPoints(vs.id) : [], segments, vsSegments,
-    laps, vsLaps: vs ? lapsOf(vs.id) : [], zone: zoneTime(run.id, laps), protocol, feedback: runFeedback(run, laps, protocol, refs), hrMax: hrMax() };
+  return { run, routeHref: routePage(run.route_id), points: runPoints(run.id), others, vs, vsPoints: vs ? runPoints(vs.id) : [], segments, vsSegments,
+    laps, vsLaps: vs ? lapsOf(vs.id) : [], zone: zoneTime(run.id, laps), protocol, feedback: runFeedback(run, laps, protocol, refs) };
 };
 
 export const actions: Actions = {
-  hrmax: hrMaxAction,
   segment: async ({ request, params }) => {
     const f = await request.formData();
     const name = String(f.get('name') || '').trim();

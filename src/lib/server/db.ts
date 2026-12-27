@@ -110,6 +110,15 @@ CREATE TABLE IF NOT EXISTS segment (
   end_lat   REAL NOT NULL, end_lon REAL NOT NULL
 );
 
+-- Gewicht je Übung ab einem Datum (die Uhr speichert keines)
+CREATE TABLE IF NOT EXISTS exercise_weight (
+  id        INTEGER PRIMARY KEY,
+  exercise  TEXT NOT NULL,                 -- Notion-Übung oder Garmin-Übung ohne Zuordnung
+  from_date TEXT NOT NULL,                 -- YYYY-MM-DD
+  kg        REAL NOT NULL,
+  UNIQUE (exercise, from_date)
+);
+
 -- Zuordnung Garmin-Übung -> Notion-Übung (einmal pflegen, dann automatisch)
 CREATE TABLE IF NOT EXISTS exercise_map (
   exercise       TEXT PRIMARY KEY,         -- 'kategorie:nummer'

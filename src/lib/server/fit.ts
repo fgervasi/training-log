@@ -3,7 +3,8 @@ import { Decoder, Stream, Profile } from '@garmin/fitsdk';
 import type { ActivityType } from '$lib/types';
 
 const SEMI = 180 / 2 ** 31;
-const WARMUP_MIN_S = 30;       // aktive Sätze länger als 30 s gelten als Aufwärmen
+const WARMUP_MIN_S = 30;       // aktive Sätze länger als 30 s gelten als Aufwärmen …
+const WARMUP_RATIO = 1.5;      // … ausser die Einheit hat längere Intervalle (z. B. 40/20): dann ab dem 1,5-Fachen des üblichen Satzes
 
 // Das SDK typisiert Aufzählungen als Zahlen. Mit convertTypesToStrings und convertDateTimesToDates
 // kommen sie aber als Strings bzw. Dates an, darum hier eigene, schmale Typen der genutzten Felder.
@@ -221,6 +222,8 @@ interface SetItem {
 function buildSets(setMesgs: FitSet[], records: FitRecord[]): ParsedSet[] {
   const hr = records.filter((r) => r.heartRate != null).map((r): [number, number] => [r.timestamp.getTime(), r.heartRate!]);
   const items: SetItem[] = [];
+  const durations = setMesgs.filter((m) => m.setType === 'active').map((m) => m.duration ?? 0).sort((a, b) => a - b);
+  const warmFrom = Math.max(WARMUP_MIN_S, (durations[Math.floor(durations.length / 2)] ?? 0) * WARMUP_RATIO);
   for (const m of setMesgs) {
     if (m.setType !== 'active') continue;
     const category = Array.isArray(m.category) ? m.category[0] : m.category;
@@ -231,7 +234,7 @@ function buildSets(setMesgs: FitSet[], records: FitRecord[]): ParsedSet[] {
     const inSet = hr.filter(([t]) => t >= t0 && t <= t1).map(([, v]) => v);
     items.push({
       start_time: st.toISOString(), t0, t1, duration_s: dur,
-      warm: dur > WARMUP_MIN_S || category === 'warmUp',
+      warm: dur > warmFrom || category === 'warmUp',
       exercise: `${category}:${sub ?? ''}`, category,
       exercise_name: sub != null ? exerciseName(category, sub) : null,
       reps: m.repetitions != null && m.repetitions > 0 ? m.repetitions : null,

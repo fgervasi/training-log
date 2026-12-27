@@ -8,7 +8,17 @@ export function exerciseLabels(): ExerciseLabels {
   const rows = db.prepare<[], { exercise: string; garmin: string | null; category: string | null; label: string | null; notion: string | null; notion_page_id: string | null }>(`SELECT s.exercise, MAX(s.exercise_name) AS garmin, MAX(s.category) AS category, m.label, p.title AS notion, m.notion_page_id
     FROM strength_set s LEFT JOIN exercise_map m ON m.exercise = s.exercise LEFT JOIN notion_page p ON p.id = m.notion_page_id
     GROUP BY s.exercise`).all();
-  return Object.fromEntries(rows.map((r) => [r.exercise, { label: r.label || r.notion || prettyExercise(r.garmin ?? r.category), garmin: prettyExercise(r.garmin ?? r.category), notion: r.notion, mapped: !!(r.label || r.notion_page_id) }]));
+  const labels: ExerciseLabels = {};
+  for (const r of rows) {
+    const garmin = prettyExercise(r.garmin ?? r.category);
+    labels[r.exercise] = { label: r.label || r.notion || garmin, garmin, notion: r.notion, mapped: !!(r.label || r.notion_page_id) };
+  }
+  // dieselben Namen für die Notion-Übung selbst (Schlüssel der Kraft-Auswertung, siehe strength.ts)
+  for (const p of db.prepare<[], { id: string; title: string | null }>("SELECT id, title FROM notion_page WHERE db = 'uebungen'").all()) {
+    const own = rows.find((r) => r.notion_page_id === p.id && r.label)?.label;
+    labels[p.id] = { label: own || p.title || 'Unbekannte Übung', garmin: rows.filter((r) => r.notion_page_id === p.id).map((r) => prettyExercise(r.garmin ?? r.category)).join(', '), notion: p.title, mapped: true };
+  }
+  return labels;
 }
 
 /** Montag der Woche (YYYY-MM-DD) zu einem lokalen Datum */
@@ -40,10 +50,11 @@ export function runPoints(id: number): RunPoint[] {
  * - weit über dem Üblichen: mehr als das Doppelte des Medians und mindestens 8 darüber
  * - weit darunter: weniger als 40 % des Medians (die Uhr hat meist nur einen Teil erfasst)
  * Der Median wird nur aus plausiblen Werten gebildet, damit viele falsche Werte ihn nicht verschieben.
- * Eine Übung gilt als «unzuverlässig gezählt», wenn mehr als ein Drittel der Werte Zählfehler sind
- * oder die übrigen Werte stark streuen. Sie fliesst dann nicht in Vergleiche und Trends ein.
+ * Eine Übung gilt als «unzuverlässig gezählt», wenn mehr als ein Drittel der Werte Zählfehler sind,
+ * die übrigen Werte stark streuen oder die Uhr weniger als die Hälfte der Intervalle gezählt hat. Sie fliesst dann nicht in Vergleiche und Trends ein.
  */
 export const MAX_REPS_PER_S = 2;
+const MIN_COUNTED = 0.5;
 
 export interface RepLimit {
   hi: number;
@@ -68,8 +79,11 @@ export type MarkedSet<S extends RepSet> = S & {
   unreliable: boolean;
 };
 
-export function repLimits(): RepLimits {
-  const rows = getDb().prepare<[], { exercise: string; reps: number; duration_s: number | null }>('SELECT exercise, reps, duration_s FROM strength_set WHERE round > 0 AND reps IS NOT NULL ORDER BY exercise, reps').all();
+/** Übliche Wiederholungen je Übung aus den Arbeitsintervallen */
+export function repLimits(sets: (RepSet & { round: number | null })[]): RepLimits {
+  const total: Record<string, number> = {};
+  for (const s of sets) if ((s.round ?? 0) > 0) total[s.exercise] = (total[s.exercise] ?? 0) + 1;
+  const rows = sets.filter((s): s is typeof s & { reps: number } => s.reps != null && (s.round ?? 0) > 0).sort((a, b) => a.reps - b.reps);
   const by: Record<string, typeof rows> = {};
   for (const r of rows) (by[r.exercise] ??= []).push(r);
   return Object.fromEntries(Object.entries(by).map(([e, v]): [string, RepLimit] => {
@@ -81,12 +95,12 @@ export function repLimits(): RepLimits {
     const bad = v.length - good.length;
     const m = good.length ? good.reduce((a, b) => a + b, 0) / good.length : 0;
     const cv = good.length > 2 && m ? Math.sqrt(good.reduce((a, b) => a + (b - m) ** 2, 0) / good.length) / m : 0;
-    return [e, { hi, lo, med, unreliable: v.length >= 6 && (bad / v.length > 1 / 3 || cv > 0.5) }];
+    return [e, { hi, lo, med, unreliable: total[e] >= 6 && (v.length / total[e] < MIN_COUNTED || bad / v.length > 1 / 3 || cv > 0.5) }];
   }));
 }
 
 /** Ergänzt `bad` (vermutlich Zählfehler), `badWhy`, `reps_ok` (Wiederholungen ohne Zählfehler) und `unreliable` (Übung zählt die Uhr schlecht) */
-export function markReps<S extends RepSet>(sets: S[], limits: RepLimits = repLimits()): MarkedSet<S>[] {
+export function markReps<S extends RepSet>(sets: S[], limits: RepLimits): MarkedSet<S>[] {
   return sets.map((s) => {
     const l = limits[s.exercise] as RepLimit | undefined;
     let badWhy: string | null = null;

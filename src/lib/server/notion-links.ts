@@ -39,6 +39,8 @@ export interface PlanExercise {
   work: NotionValue;
   pause: NotionValue;
   reps: NotionValue;
+  /** Zusatzgeräte, z. B. Vibrationsboard */
+  equipment: string[];
   uebungen: { id: string; title: string | null; url: string | null }[];
 }
 
@@ -171,6 +173,7 @@ export function planExercises(plan: NotionPage | null | undefined): PlanExercise
         id: v.id, title: v.title, url: v.url, field: name,
         mode: pick(v.props, /^mode$/i), sets: pick(v.props, /^sets?$|sätze/i),
         work: pick(v.props, /work/i), pause: pick(v.props, /pause/i), reps: pick(v.props, /^repetitions?$|wiederhol/i),
+        equipment: [pick(v.props, /equipment|zusatzger/i)].flat().filter((x): x is string => typeof x === 'string' && !!x),
         uebungen
       });
     }

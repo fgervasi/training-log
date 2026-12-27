@@ -22,6 +22,10 @@ export const WEEKLY: WeeklyTarget[] = [
 export const GOALS = {
   // Strecke des langen Laufs (die Route, auf der die meisten «Langer Run» liegen) unter 1 Stunde
   longRoute: { label: 'Lange Runde unter 1 Stunde', match: (a: Pick<ActivityRow, 'workout'>) => /lang/i.test(a.workout ?? ''), targetS: 3600 },
+  // Läufe, deren Distanz höchstens so stark von der üblichen abweicht, sind in der Zeit vergleichbar
+  longSameDist: 0.03,
   // 10 km in 1 Stunde
-  tenK: { label: '10 km in 1 Stunde', distanceM: 10000, targetS: 3600 }
+  tenK: { label: '10 km in 1 Stunde', distanceM: 10000, targetS: 3600 },
+  // Etappen dorthin: erst stabil unter 1 Stunde (3 von 4 aufeinanderfolgenden Läufen), dann diese Distanzen. Annahmen.
+  path: { stable: 3, of: 4, stepsM: [9000, 9500, 10000], tolerance: 0.99 }
 };

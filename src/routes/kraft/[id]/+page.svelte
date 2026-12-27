@@ -33,7 +33,7 @@
 
 <main class="page">
   <div>
-    <p class="muted small"><a href="/tabata">← Tabata</a></p>
+    <p class="muted small"><a href="/kraft">← Kraft</a></p>
     <h1>{fmtDate(data.a.start_time)}, {fmtTime(data.a.start_time)}</h1>
   </div>
 
@@ -58,7 +58,7 @@
           {#each data.planned as e}
             <tr class:dim={!e.done}>
               <td><a href={e.url} target="_blank" rel="noreferrer">{e.title}</a>{#if e.uebungen.length && e.uebungen[0].title !== e.title}<span class="muted small"> · {e.uebungen.map((u) => u.title).join(', ')}</span>{/if}</td>
-              <td class="small">{e.mode ?? ''}</td>
+              <td class="small">{e.mode ?? ''}{#if e.equipment.length}<span class="muted">{e.mode ? ' · ' : ''}{e.equipment.join(', ')}</span>{/if}</td>
               <td class="num">{e.sets ?? ''}</td>
               <td class="num">{e.work ? `${e.work} / ${e.pause ?? '–'} s` : (e.reps ?? '')}</td>
               <td>{#if e.done}<span class="chip">✓ gemacht</span>{/if}</td>
@@ -75,8 +75,8 @@
   {/if}
 
   <section class="panel">
-    <h2>Wiederholungen pro Runde <Info><p>Jede Zeile eine Übung, jede Spalte eine Runde. Je dunkler die Zelle, desto mehr Wiederholungen.</p><p>Gut ist: Die Zahlen bleiben über die Runden ähnlich. Ein starker Abfall nach rechts heisst: zu schnell gestartet. «vorher» zeigt den Schnitt der letzten Einheit mit derselben Übungsfolge, grün = heute mehr.</p><p>Durchgestrichen: vermutlich Zählfehler der Uhr. Fahr mit der Maus darüber, um den Grund zu sehen.</p></Info></h2>
-    <p class="muted small">Je dunkler, desto mehr Wiederholungen. Leer: nicht gezählt. Durchgestrichen: vermutlich Zählfehler.{#if data.prev}{' '}Vergleich: Ø der Einheit vom <a href="/tabata/{data.prev.id}">{fmtDate(data.prev.start_time)}</a>.{/if}</p>
+    <h2>Wiederholungen pro Runde <Info><p>Jede Zeile eine Übung, jede Spalte eine Runde. Je dunkler die Zelle, desto mehr Wiederholungen.</p><p>Gut ist: Die Zahlen bleiben über die Runden ähnlich. Ein starker Abfall nach rechts heisst: zu schnell gestartet. «vorher» zeigt den Schnitt der letzten Einheit mit denselben Übungen. Ob du besser wirst, zeigt erst die Tendenz über viele Einheiten.</p><p>Durchgestrichen: vermutlich Zählfehler der Uhr. Fahr mit der Maus darüber, um den Grund zu sehen. «nicht zählbar»: Die Uhr zählt diese Übung oft falsch, zum Beispiel mit den Händen auf dem Vibrationsbrett.</p></Info></h2>
+    <p class="muted small">Je dunkler, desto mehr Wiederholungen. Leer: nicht gezählt. Durchgestrichen: vermutlich Zählfehler.{#if data.prev}{' '}Vergleich: Ø der Einheit vom <a href="/kraft/{data.prev.id}">{fmtDate(data.prev.start_time)}</a>.{/if}</p>
     {#each blocks as block}
       {#if blocks.length > 1}<h3>Block {block.no} · {block.rounds.length} {block.rounds.length === 1 ? 'Runde' : 'Runden'} à {block.seq.length} {block.seq.length === 1 ? 'Übung' : 'Übungen'}</h3>{/if}
       <div class="tablewrap">
@@ -86,14 +86,16 @@
             {#each block.slots as sl}
               {@const avg = mean(repsAt(block, sl.pos))}
               {@const pv = prevAvg(block, sl.pos)}
+              {@const vague = block.rounds.some((r) => cell(r, sl.pos)?.unreliable)}
+              {@const kg = cell(block.rounds[0], sl.pos)?.kg}
               <tr>
-                <td>{L(sl.exercise)}</td>
+                <td>{L(sl.exercise)}{#if kg != null}{' '}<span class="muted small">· {fmtNum(kg, kg % 1 ? 1 : 0)} kg</span>{/if}</td>
                 {#each block.rounds as r}
                   {@const c = cell(r, sl.pos)}
                   <td class="num heat" class:bad={c?.bad} style:--a={c?.reps_ok != null ? Math.min(1, c.reps_ok / maxReps) : 0} title={c?.bad ? `Vermutlich Zählfehler: ${c.badWhy}` : c?.avg_hr ? `Puls Ø ${Math.round(c.avg_hr)}` : ''}>{c?.reps ?? ''}</td>
                 {/each}
-                <td class="num"><b>{fmtNum(avg, 1)}</b></td>
-                {#if data.prev}<td class="num {avg != null && pv != null ? (avg >= pv ? 'delta-good' : 'delta-bad') : ''}">{fmtNum(pv, 1)}</td>{/if}
+                <td class="num">{#if vague}<span class="muted small">nicht zählbar</span>{:else}<b>{fmtNum(avg, 1)}</b>{/if}</td>
+                {#if data.prev}<td class="num muted">{vague ? '' : fmtNum(pv, 1)}</td>{/if}
               </tr>
             {/each}
           </tbody>

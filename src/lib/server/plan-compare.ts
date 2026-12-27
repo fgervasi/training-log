@@ -1,104 +1,86 @@
-// Kraftpläne vergleichen. Die Pläne enthalten verschiedene Übungen, darum zählt nicht die absolute Zahl der
-// Wiederholungen, sondern der Fortschritt innerhalb des Plans: erste 3 Einheiten gegen letzte 3, je Übung.
-import type { ActivityRow, StrengthSetRow } from '$lib/types';
-import { getDb } from './db';
-import { markReps, repLimits, exerciseLabels } from './queries';
+// Kraftpläne vergleichen: gleiche Übungen direkt, sonst Einsatz und Regelmässigkeit.
+// Einen «besten» Plan gibt es nicht: Übungen und Ausgangsniveau sind verschieden.
+import { median } from '$lib/trend';
+import { allPauses, pauseDaysIn, pauseOn } from './pauses';
+import { STRENGTH, checkSession, countedSessions, perExercise, verdictOfRatio, type ExerciseStats, type StrengthSession } from './strength';
 
-const mean = (v: number[]): number | null => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null);
-const median = (v: number[]): number | null => { const a = [...v].sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; };
-export const MIN_SESSIONS = 8;   // darunter ist der Vergleich wenig aussagekräftig
-const UP = 1.1, DOWN = 0.9;      // je Übung: ±10 % ist mehr als die normale Schwankung
+const MIN_SESSIONS = 4;   // Pläne mit weniger Einheiten nicht zeigen
 
-export interface ExerciseProgress {
-  exercise: string;
-  label: string;
-  sessions: number;
-  first: number;
-  last: number;
-  ratio: number;
-  spanDays: number;
-  per4w: number | null;
-}
-
-export interface PlanProgress {
+export interface PlanEffort {
   id: string;
-  title: string | null;
+  title: string;
   n: number;
   firstDate: string;
   lastDate: string;
   perWeek: number;
-  progress: number | null;
-  per4w: number | null;
-  up: number;
-  down: number;
-  exercises: ExerciseProgress[];
-  enough: boolean;
+  pauseDays: number;
+  /** Arbeitszeit pro Einheit in Minuten */
+  workMin: number;
+  /** z. B. «20/10 s» */
+  form: string;
+  pulseTo: number | null;
+  complete: number;
 }
 
 export interface SharedExercise {
   exercise: string;
-  label: string;
-  plans: Record<string, ExerciseProgress>;
+  older: { plan: string; reps: number; kg: number | null };
+  newer: { plan: string; reps: number; kg: number | null };
+  ratio: number;
+  verdict: ReturnType<typeof verdictOfRatio>;
 }
 
-export interface PlanComparison {
-  plans: PlanProgress[];
-  shared: SharedExercise[];
-  best: PlanProgress | null;
-  ranked: PlanProgress[];
-}
+/** «Kraftraining #14 ab 01.07.2026» -> «#14» */
+export const shortPlan = (title: string | null | undefined): string => title?.match(/#\s*\d+/)?.[0].replace(/\s/g, '') ?? title ?? 'ohne Plan';
 
-/**
- * plans: [{ id, title }], planOf: Map(activityId -> planId), tabata: [{ id, local_date }] chronologisch
- */
-export function comparePlans(
-  plans: { id: string; title: string | null }[],
-  planOf: Map<number, string | null>,
-  tabata: Pick<ActivityRow, 'id' | 'local_date'>[]
-): PlanComparison {
-  const db = getDb(), limits = repLimits(), labels = exerciseLabels();
-  const setsOf = db.prepare<[number], Pick<StrengthSetRow, 'activity_id' | 'exercise' | 'round' | 'reps' | 'duration_s'>>('SELECT activity_id, exercise, round, reps, duration_s FROM strength_set WHERE round > 0 AND activity_id = ?');
-  const out: PlanProgress[] = [];
-  for (const p of plans) {
-    const sessions = tabata.filter((a) => planOf.get(a.id) === p.id);
-    if (sessions.length < 4) continue;
-    const order = new Map(sessions.map((a, i) => [a.id, i]));
-    const dayOf = new Map(sessions.map((a) => [a.id, new Date(a.local_date + 'T12:00:00Z').getTime() / 864e5]));
-    // Ø Wiederholungen pro Übung und Einheit, ohne Zählfehler und unzuverlässig gezählte Übungen
-    const per: Record<string, Record<number, number[]>> = {};
-    for (const a of sessions) for (const s of markReps(setsOf.all(a.id), limits)) {
-      if (s.reps_ok == null || s.unreliable) continue;
-      ((per[s.exercise] ??= {})[a.id] ??= []).push(s.reps_ok);
-    }
-    const exercises = Object.entries(per).map(([e, bySess]): ExerciseProgress | null => {
-      const ordered = Object.entries(bySess).sort((x, y) => order.get(+x[0])! - order.get(+y[0])!);
-      const avgs = ordered.map(([, v]) => mean(v)!), days = ordered.map(([id]) => dayOf.get(+id)!);
-      if (avgs.length < 4) return null;
-      const k = Math.min(3, Math.floor(avgs.length / 2));
-      const first = mean(avgs.slice(0, k))!, last = mean(avgs.slice(-k))!;
-      const ratio = first ? last / first : null;
-      if (ratio == null) return null;
-      // Fortschritt pro 4 Wochen: Zeitabstand zwischen der Mitte der ersten und der letzten k Einheiten, aufs Tempo umgerechnet
-      const span = mean(days.slice(-k))! - mean(days.slice(0, k))!;
-      const per4w = ratio && span >= 14 ? Math.pow(ratio, 28 / span) - 1 : null;
-      return { exercise: e, label: labels[e]?.label ?? e, sessions: avgs.length, first, last, ratio, spanDays: span, per4w };
-    }).filter((x): x is ExerciseProgress => x != null).sort((a, b) => b.ratio - a.ratio);
-    const firstDate = sessions[0].local_date, lastDate = sessions[sessions.length - 1].local_date;
-    const weeks = Math.max(1, (new Date(lastDate).getTime() - new Date(firstDate).getTime()) / 6048e5 + 1);
-    const per4ws = exercises.map((x) => x.per4w).filter((v): v is number => v != null);
-    out.push({
-      id: p.id, title: p.title, n: sessions.length, firstDate, lastDate, perWeek: sessions.length / weeks,
-      progress: exercises.length ? median(exercises.map((x) => x.ratio))! - 1 : null,
-      per4w: per4ws.length ? median(per4ws) : null,
-      up: exercises.filter((x) => x.ratio >= UP).length, down: exercises.filter((x) => x.ratio <= DOWN).length,
-      exercises, enough: sessions.length >= MIN_SESSIONS && exercises.length >= 3
+const med = (v: number[]): number => median(v) ?? 0;
+
+export function comparePlans(all: StrengthSession[]): { plans: PlanEffort[]; shared: SharedExercise[] } {
+  const groups = new Map<string, StrengthSession[]>();
+  for (const s of all) if (s.plan && s.work.length) groups.set(s.plan.id, [...(groups.get(s.plan.id) ?? []), s]);
+  const kept = [...groups].filter(([, v]) => v.length >= MIN_SESSIONS).sort(([, a], [, b]) => b[0].local_date.localeCompare(a[0].local_date));
+  const pauses = allPauses();
+
+  const plans = kept.map(([id, v]): PlanEffort => {
+    const firstDate = v[0].local_date, lastDate = v.at(-1)!.local_date;
+    const days = (Date.parse(lastDate) - Date.parse(firstDate)) / 864e5 + 1, pauseDays = pauseDaysIn(pauses, firstDate, lastDate);
+    const checks = v.map((s) => checkSession(s, all)!);
+    const pulse = checks.map((c) => c.pulseTo).filter((x): x is number => x != null);
+    return {
+      id, title: shortPlan(v[0].plan?.title), n: v.length, firstDate, lastDate, pauseDays, perWeek: v.filter((s) => !pauseOn(pauses, s.local_date)).length / Math.max(1, (days - pauseDays) / 7),
+      workMin: med(v.map((s) => s.work.reduce((a, x) => a + (x.duration_s ?? 0), 0) / 60)),
+      form: `${med(v.map((s) => s.workS ?? 0))}/${med(v.map((s) => s.pauseS ?? 0))} s`,
+      pulseTo: pulse.length ? med(pulse) : null, complete: checks.filter((c) => c.complete).length
+    };
+  });
+
+  // Stand am Ende eines Plans: Median der letzten Einheiten je Übung, nur bei gleicher Intervalldauer vergleichbar
+  const levels = kept.map(([, v]) => {
+    const counted = countedSessions(v), workS = counted.at(-1)?.workS ?? null, by = new Map<string, ExerciseStats[]>();
+    for (const s of counted) if (s.workS === workS) for (const [e, x] of perExercise(s)) by.set(e, [...(by.get(e) ?? []), x]);
+    return { plan: shortPlan(v[0].plan?.title), workS, by };
+  });
+  const shared: SharedExercise[] = [];
+  for (const e of new Set(levels.flatMap((l) => [...l.by.keys()]))) {
+    const at = levels.filter((l) => (l.by.get(e)?.length ?? 0) >= STRENGTH.minSessions).map((l) => {
+      const last = l.by.get(e)!.slice(-STRENGTH.sessions);
+      return { plan: l.plan, workS: l.workS, reps: med(last.map((x) => x.reps)), kg: last.at(-1)!.kg, level: med(last.map((x) => x.level)) };
     });
+    const [newer, older] = at;
+    if (!older || newer.workS !== older.workS || !older.level) continue;
+    const ratio = newer.level / older.level;
+    shared.push({ exercise: e, older, newer, ratio, verdict: verdictOfRatio(ratio) });
   }
-  // Übungen, die in mehreren Plänen vorkommen: direkter Vergleich
-  const byEx: Record<string, SharedExercise> = {};
-  for (const p of out) for (const x of p.exercises) (byEx[x.exercise] ??= { exercise: x.exercise, label: x.label, plans: {} }).plans[p.id] = x;
-  const shared = Object.values(byEx).filter((x) => Object.keys(x.plans).length >= 2).sort((a, b) => a.label.localeCompare(b.label));
-  // Rangfolge nach Fortschritt pro 4 Wochen, damit kurze und lange Pläne vergleichbar sind
-  const ranked = out.filter((p) => p.enough && p.per4w != null).sort((a, b) => b.per4w! - a.per4w!);
-  return { plans: out.sort((a, b) => b.firstDate.localeCompare(a.firstDate)), shared, best: ranked[0] ?? null, ranked };
+  return { plans, shared: shared.sort((a, b) => b.ratio - a.ratio) };
+}
+
+/** Aussage zum Vergleich der beiden neusten Pläne */
+export function compareHeadline({ plans, shared }: ReturnType<typeof comparePlans>): string | null {
+  const [now, before] = plans;
+  if (!before) return null;
+  const same = shared.filter((x) => x.newer.plan === now.title && x.older.plan === before.title);
+  const up = same.filter((x) => x.verdict === 'up').length, down = same.filter((x) => x.verdict === 'down').length;
+  const d = now.perWeek - before.perWeek, often = Math.abs(d) < 0.25 ? 'gleich oft trainiert' : d > 0 ? 'öfter trainiert' : 'seltener trainiert';
+  if (!same.length) return `${now.title} gegen ${before.title}: ${often}, keine gemeinsamen Übungen, die sich vergleichen lassen`;
+  return `${now.title} gegen ${before.title}: ${often}, ${same.length} gemeinsame ${same.length === 1 ? 'Übung' : 'Übungen'}, davon ${up} besser, ${same.length - up - down} gleich, ${down} schlechter`;
 }

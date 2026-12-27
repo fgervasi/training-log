@@ -15,9 +15,8 @@
   const share = (n: number): number => (data.mode === 'strength' && data.total ? n / data.total : 0);
   const cmp = $derived(data.mode === 'strength' ? data.compare : null);
   const pctS = (v: number | null): string => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v * 100))} %`);
-  const cmpTitle = $derived(!cmp?.ranked.length || !cmp.best ? 'Kraftpläne im Vergleich'
-    : cmp.ranked.length === 1 ? `Kraftpläne im Vergleich: nur ${cmp.ranked[0].title} hat genug Einheiten`
-    : `Am schnellsten vorwärts: ${cmp.best.title} (${pctS(cmp.best.per4w)} Wiederholungen pro 4 Wochen)`);
+  const kg = (v: number | null): string => (v == null ? '' : `, ${fmtNum(v, v % 1 ? 1 : 0)} kg`);
+  const day = (d: string): string => new Date(d + 'T12:00:00Z').toLocaleDateString('de-CH', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const doneCount = $derived(data.mode === 'strength' ? data.tracked.filter((e) => e.sessions > 0).length : 0);
 </script>
 
@@ -33,7 +32,7 @@
   </div>
 
   {#if data.mode === 'none'}
-    <div class="empty">Keine Trainingspläne aus Notion. Starte „Neue Aktivitäten holen“ in der Übersicht oder <code>pnpm run sync:notion</code>.</div>
+    <div class="empty">Keine Trainingspläne aus Notion. Starte «Neue Aktivitäten holen» auf der Startseite oder <code>pnpm run sync:notion</code>.</div>
   {:else if data.mode === 'run'}
     <section class="kpis">
       <div class="kpi"><b>{data.runs.length}</b><span>Läufe mit passendem Garmin-Workout seit {data.sel.range.start}</span></div>
@@ -70,44 +69,31 @@
   {:else}
     {#if cmp?.plans.length}
       <section class="panel">
-        <h2>{cmpTitle} <Info><p>Die Pläne enthalten verschiedene Übungen. Darum vergleicht die App nicht die absolute Zahl der Wiederholungen, sondern den <b>Fortschritt innerhalb des Plans</b>: Ø der ersten 3 Einheiten gegen die letzten 3, je Übung. «Fortschritt» ist der Median über alle Übungen.</p><p><b>Pro 4 Wochen</b> rechnet den Fortschritt auf ein gleiches Zeitfenster um. Grundlage ist der Abstand zwischen den ersten und den letzten Einheiten jeder Übung. So sind kurze und lange Pläne vergleichbar, und die Rangfolge im Titel richtet sich danach. Zu Beginn eines Plans geht es meist schneller voran als später. Kurze Pläne wirken darum pro 4 Wochen leicht besser.</p><p>Als «besser» oder «schlechter» zählt eine Übung erst ab ±10 %. Weniger ist normale Schwankung. Unzuverlässig gezählte Übungen und Zählfehler sind ausgelassen.</p><p>Vorsicht beim Deuten: Spätere Pläne starten auf höherem Niveau und steigern sich darum oft langsamer. Auch Jahreszeit, Ferien und Krankheit spielen mit. Unter 8 Einheiten sagt der Vergleich wenig.</p></Info></h2>
-        <p class="muted small">↑ mehr Fortschritt pro 4 Wochen ist besser · Klick auf einen Plan zeigt seine Übungen</p>
+        <h2>{data.headline ?? 'Kraftpläne im Vergleich'} <Info><p>Einen «besten» Plan kürt die App nicht: Die Übungen sind verschieden, und spätere Pläne starten auf einem anderen Niveau. Jahreszeit, Ferien und Krankheit spielen auch mit.</p><p><b>Gleiche Übungen</b> vergleicht sie direkt: Median der letzten 6 Einheiten im älteren Plan gegen die letzten 6 im neueren, nach dem Namen in Notion. Das geht nur bei gleicher Intervalldauer. Ab ±8 % gilt es als Veränderung. Mit eingetragenem Gewicht zählt Wiederholungen mal Kilogramm.</p><p><b>Einsatz und Regelmässigkeit</b> gehen bei jeder Trainingsform. Pausentage sind bei «pro Woche» abgezogen.</p></Info></h2>
+        <h3>Gleiche Übungen</h3>
+        {#if cmp.shared.length}
+          <ul class="shared">
+            {#each cmp.shared as x (x.exercise)}
+              <li><span>{L(x.exercise)}</span>
+                <span class="small"><span class="muted">{x.older.plan}</span> {fmtNum(x.older.reps, 1)} Wdh.{kg(x.older.kg)} → <span class="muted">{x.newer.plan}</span> {fmtNum(x.newer.reps, 1)} Wdh.{kg(x.newer.kg)}</span>
+                <b class="small {x.verdict === 'up' ? 'delta-good' : x.verdict === 'down' ? 'delta-bad' : 'muted'}">{x.verdict === 'up' ? 'besser' : x.verdict === 'down' ? 'schlechter' : 'gleich'} ({pctS(x.ratio - 1)})</b></li>
+            {/each}
+          </ul>
+        {:else}<p class="muted small">Keine Übung kommt in zwei Plänen vor und wird zuverlässig gezählt.</p>{/if}
+        <h3>Einsatz und Regelmässigkeit</h3>
         <div class="tablewrap"><table>
-          <thead><tr><th>Plan</th><th>Zeitraum</th><th class="num">Einheiten</th><th class="num">pro Woche</th><th class="num">Fortschritt gesamt</th><th class="num">pro 4 Wochen</th><th class="num">Übungen besser / gleich / schlechter</th><th></th></tr></thead>
+          <thead><tr><th>Plan</th><th>Zeitraum</th><th class="num">Einheiten</th><th class="num">pro Woche</th><th class="num">vollständig</th><th class="num">Arbeit / Einheit</th><th class="num">Intervall</th><th class="num">Puls am Ende</th></tr></thead>
           <tbody>
-            {#each cmp.plans as p}
-              <tr class="link" class:sel={p.id === data.sel.id} onclick={() => goto(`?id=${p.id}`, { noScroll: true })}>
-                <td><b>{p.title}</b></td>
-                <td class="small">{fmtDate(p.firstDate)} – {fmtDate(p.lastDate)}</td>
-                <td class="num">{p.n}</td>
-                <td class="num">{fmtNum(p.perWeek, 1)}</td>
-                <td class="num">{pctS(p.progress)} <span class="muted small">in {fmtNum((new Date(p.lastDate).getTime() - new Date(p.firstDate).getTime()) / 6048e5 + 1, 0)} Wo.</span></td>
-                <td class="num {!p.enough || p.per4w == null ? '' : p.per4w >= 0.03 ? 'delta-good' : p.per4w <= -0.03 ? 'delta-bad' : ''}"><b>{pctS(p.per4w)}</b></td>
-                <td class="num"><span class="delta-good">{p.up}</span> / {p.exercises.length - p.up - p.down} / <span class="delta-bad">{p.down}</span></td>
-                <td>{#if !p.enough}<span class="chip warn">wenig Daten</span>{/if}</td>
+            {#each cmp.plans as p (p.id)}
+              <tr class:sel={p.id === data.sel.id}>
+                <td><a href="?id={p.id}" data-sveltekit-noscroll><b>{p.title}</b></a></td>
+                <td class="small dates">{day(p.firstDate)} – {day(p.lastDate)}</td>
+                <td class="num">{p.n}</td><td class="num">{fmtNum(p.perWeek, 1)}</td><td class="num">{p.complete} / {p.n}</td>
+                <td class="num">{fmtNum(p.workMin)} min</td><td class="num">{p.form}</td><td class="num">{p.pulseTo ? `${fmtNum(p.pulseTo)} bpm` : '–'}</td>
               </tr>
             {/each}
           </tbody>
         </table></div>
-        {#if cmp.shared.length}
-          <details class="small">
-            <summary>Übungen, die in mehreren Plänen vorkommen ({cmp.shared.length})</summary>
-            <p class="muted">Ø Wiederholungen pro Intervall am Anfang → Ende des Plans. So siehst du, ob eine Übung im neueren Plan auf höherem Niveau weiterging.</p>
-            <div class="tablewrap"><table>
-              <thead><tr><th>Übung</th>{#each cmp.plans as p}<th class="num">{p.title}</th>{/each}</tr></thead>
-              <tbody>
-                {#each cmp.shared as x}
-                  <tr><td>{x.label}</td>
-                    {#each cmp.plans as p}
-                      {@const e = x.plans[p.id]}
-                      <td class="num">{#if e}{fmtNum(e.first, 1)} → {fmtNum(e.last, 1)} <span class={e.ratio >= 1.1 ? 'delta-good' : e.ratio <= 0.9 ? 'delta-bad' : 'muted'}>({pctS(e.ratio - 1)})</span>{:else}<span class="muted">–</span>{/if}</td>
-                    {/each}
-                  </tr>
-                {/each}
-              </tbody>
-            </table></div>
-          </details>
-        {/if}
       </section>
     {/if}
 
@@ -118,23 +104,23 @@
       <div class="kpi"><b><a href={data.sel.url} target="_blank" rel="noreferrer">{data.sel.title}</a></b><span>in Notion öffnen</span></div>
     </section>
 
-    {#if !data.total}<div class="empty">Zu diesem Plan gibt es keine Tabata-Einheiten von der Uhr.</div>{/if}
+    {#if !data.total}<div class="empty">Zu diesem Plan gibt es keine Krafteinheiten von der Uhr.</div>{/if}
 
     <section class="panel">
       <h2>Geplante Übungen</h2>
       <p class="muted small">Wie oft jede Übung in den Einheiten dieses Plans vorkam. Eine Einheit gehört zum Plan, wenn das Garmin-Workout dessen Nummer trägt (z. B. „Tabata #15“), sonst über das Datum. Trend: Ø Wiederholungen der zweiten Hälfte gegenüber der ersten, ohne Zählfehler.
         Fehlt eine Übung, obwohl du sie machst, ist sie vermutlich noch nicht <a href="/uebungen">zugeordnet</a>.</p>
       <div class="tablewrap"><table>
-        <thead><tr><th>Übung</th><th>Art</th><th class="num">Sätze</th><th>Gemacht</th><th class="num">Zuletzt</th><th class="num">Ø Wdh.</th><th class="num">Trend</th></tr></thead>
+        <thead><tr><th>Übung</th><th>Art</th><th class="num">Runden</th><th>Gemacht</th><th class="num">Zuletzt</th><th class="num">Ø Wdh.</th><th class="num">Trend</th></tr></thead>
         <tbody>
           {#each data.tracked as e}
             <tr class:dim={!e.sessions}>
               <td><a href={e.url} target="_blank" rel="noreferrer">{e.title}</a>{#if e.garmin.length}<br /><span class="muted small">Uhr: {e.garmin.map((g) => data.labels[g]?.garmin ?? g).join(', ')}</span>{/if}</td>
               <td class="small">{e.mode ?? ''}</td>
-              <td class="num">{e.sets ?? ''}</td>
+              <td class="num">{e.rounds ?? ''}{#if e.rounds && e.sets && e.sets !== e.rounds}<br /><span class="muted">Notion: {e.sets}</span>{/if}</td>
               <td><div class="bar"><span style:width="{share(e.sessions) * 100}%"></span></div><span class="small num">{e.sessions} / {data.total}</span></td>
               <td class="num">{e.last ? fmtDate(e.last) : 'nie'}</td>
-              <td class="num">{fmtNum(e.avg, 1)}</td>
+              <td class="num">{e.vague ? 'nicht zählbar' : fmtNum(e.avg, 1)}</td>
               <td class="num {e.trend == null ? '' : e.trend > 0.3 ? 'delta-good' : e.trend < -0.3 ? 'delta-bad' : ''}">{e.trend != null ? fmtDelta(e.trend, 1) : ''}</td>
             </tr>
           {/each}
@@ -164,6 +150,8 @@
 <style>
   tr.sel td { background: var(--soft); }
   tr.dim td { color: var(--muted); }
+  .dates { white-space: nowrap; }
+  .shared { padding: 0; list-style: none; display: block; } .shared li { display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--line); } .shared li > :first-child { flex: 1 1 260px; }
   .bar { width: 120px; height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
   .bar span { display: block; height: 100%; background: var(--accent); }
   ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }

@@ -9,6 +9,8 @@ export const PROTOCOL = {
   tailS: 120,                            // letzte 2 min eines Intervalls (der Puls braucht 1–2 min zum Ansteigen)
   tailShareMin: 0.5,                     // Intervall gilt als zu locker, wenn der Puls in den letzten 2 min weniger als die Hälfte der Zeit im Ziel war
   recGapBpm: 20,                         // Erholung soll mindestens so viel tiefer liegen als die Belastung
+  lapMinS: 200, lapMaxS: 280,            // so lange dauert eine Belastung (4 min ± 40 s); andere Runden sind falsch gestoppt
+  minLaps: 4,                            // alle vier Belastungen: Sie liegen an festen Stellen (bergauf, bergab), fehlt eine, stimmt der Schnitt nicht
   tooHighS: 120                          // ab so viel Zeit über 95 % HFmax: Hinweis, ruhiger zu beginnen
 };
 
@@ -21,3 +23,18 @@ export const PROTOCOL_TEXT = {
   goodTime: `${PROTOCOL.goodS / 60}:00`,
   tail: `${PROTOCOL.tailS / 60} Minuten`
 };
+
+export interface WorkEffort {
+  speed: number;
+  hr: number;
+  /** Meter pro Herzschlag in der Belastung */
+  eff: number;
+}
+
+/** Tempo und Puls nur in den Belastungen. Ein- und Auslaufen verfälschen sonst den Vergleich. */
+export function workEffort(work: ReadonlyArray<{ duration_s: number; avg_speed: number | null; avg_hr: number | null }>): WorkEffort | null {
+  const ok = work.filter((l): l is typeof l & { avg_speed: number; avg_hr: number } => !!l.avg_speed && !!l.avg_hr && l.duration_s >= PROTOCOL.lapMinS && l.duration_s <= PROTOCOL.lapMaxS);
+  if (ok.length < PROTOCOL.minLaps) return null;
+  const speed = ok.reduce((s, l) => s + l.avg_speed, 0) / ok.length, hr = ok.reduce((s, l) => s + l.avg_hr, 0) / ok.length;
+  return { speed, hr, eff: (speed * 60) / hr };
+}
